@@ -53,6 +53,8 @@ jobs:
           cargo nextest run --features ferrite-app/bench,ferrite-radio/bench,ferrite-sim/bench
           # the update file's installer checks (UPD-20 - UPD-24)
           python3 -m unittest tools/test_ffw.py
+          # the 948 KB Ferrite image limit (ferrite#523)
+          python3 -m unittest discover -s tools/tests -p test_size_limit.py
       - name: Lints
         run: |
           cargo clippy -q --all-targets -- -D warnings

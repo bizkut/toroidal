@@ -103,13 +103,13 @@ def option_bytes_and_boot_flash_unchanged(t):
 def installed_image_matches_its_btf(t):
     """The installed image is the .BTF's, unpacked (first 1 KB plain, the rest decrypted with the zero key, the last
     block plain: UPD-3): its first, a middle and its last 1 KB read back from 0x08003000 the same, it is at most
-    1,012 KB and ends within the chip's 1024 KB, at 0x08100000 at most (UPD-1, decision 338). Skipped when target/
+    948 KB and ends below stock's marker sector at 0x080F0000 (UPD-1, INST-3, ferrite#523). Skipped when target/
     has no .BTF of the commit the radio runs (About's version)."""
     t.bench()
     img = installed_image(t)
     t.need(img is not None, f"no .BTF of the commit About names in {TARGET}")
-    t.check(len(img) <= 1012 * 1024, "the image is at most 1,012 KB", len(img))
-    t.check(0x08003000 + len(img) <= 0x08100000, "it ends within MCU flash", hex(0x08003000 + len(img)))
+    t.check(len(img) <= 948 * 1024, "the image is at most 948 KB", len(img))
+    t.check(0x08003000 + len(img) <= 0x080F0000, "it ends below the marker sector", hex(0x08003000 + len(img)))
     last = (len(img) - 1) // 1024 * 1024
     for off, what in ((0, "the first 1 KB (plain in the .BTF)"), (last // 2 // 1024 * 1024, "a middle 1 KB"),
                       (last, "the last 1 KB")):

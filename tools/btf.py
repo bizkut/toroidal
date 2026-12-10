@@ -31,7 +31,7 @@ import sys
 
 APP_BASE = 0x08003000
 BOOT_MAX = 0xFD000              # the bootloader's own limit: image offsets below 0xFD000 (to 0x080FFFFF)
-APP_MAX = 1012 * 1024           # ours: the same, to the chip's end (decision 338; was 948 KB, below 0x080F0000)
+APP_MAX = 1012 * 1024           # any image: the same, to the chip's end (decision 338); a Ferrite image: FERRITE_MAX
 # Stock's marker sector (decision 338, BACKUP-12): at 0x080F0000 stock firmware alone writes one word, UV85 or BJ90
 # (0x55563835 or 0x424A3930), when a power-on key combo is held on a blank sector; it picks the model name on stock's
 # info page. An image past 948 KB overwrites it; the backup records its first 16 bytes and the way back to stock
@@ -40,6 +40,11 @@ MARKER_ADDR = 0x080F0000
 MARKER_OFF = MARKER_ADDR - APP_BASE   # 0xED000, the image offset
 MARKER_LEN = 16
 MARKER_PAGE = 0x800
+# Ferrite's own limit (ferrite#523, Dec 9, 2026): a 960 KB tx-bench image boot-looped on the black radio (red LED,
+# every 1.5 s) while 944.7 KB ran. Until a read-back explains it, a Ferrite image stops below 0x080F0000: 948 KB.
+# firmware/memory.x links to the same limit; this check is for anything packed or flashed another way.
+FERRITE_MARK = b"Ferrite terminal"   # in every Ferrite image (the terminal's banner); not in stock, reader, restorer
+FERRITE_MAX = MARKER_OFF             # 0xED000 = 970,752 bytes = 948 KB
 _MARKER_WORDS = (0x55563835, 0x424A3930)
 MODEL_OFF = 0x3E0
 MODEL_TAG = b"RT-950      "     # 12 bytes; the bootloader compares exactly these
@@ -91,6 +96,15 @@ def check_image(img, limit=APP_MAX):
         errs.append(f"image is {len(img)} bytes; over {limit} would run past the end of MCU flash (0x08100000)"
                     if limit >= APP_MAX else f"image is {len(img)} bytes; over {limit}")
     return errs
+
+
+def ferrite_size_errors(img):
+    """A Ferrite image past 948 KB (FERRITE_MAX, ferrite#523): one line saying so, else nothing. Other images (stock,
+    the reader, the restorer) are left to check_image and stock's own marker handling."""
+    if FERRITE_MARK not in img or len(img) <= FERRITE_MAX:
+        return []
+    return [f"Ferrite image is {len(img):,} bytes ({len(img) / 1024:.1f} KB); the limit is 948 KB ({FERRITE_MAX:,} "
+            f"bytes, below 0x{MARKER_ADDR:08X}): a 960 KB image boot-looped on the radio (ferrite#523)"]
 
 
 def marker_word(m):
@@ -218,6 +232,10 @@ def selftest(stock_dir=None):
         print("FAIL a stock image that already covers the page goes as it is"); fails += 1
     if check_image(img + b"\xFF" * (APP_MAX - len(img))) or not check_image(img + b"\xFF" * (APP_MAX + 1 - len(img))):
         print("FAIL the 1,012 KB limit"); fails += 1
+    fer = img + FERRITE_MARK
+    if (ferrite_size_errors(fer + b"\xFF" * (FERRITE_MAX - len(fer))) or not ferrite_size_errors(fer + b"\xFF" * (FERRITE_MAX + 1 - len(fer)))
+            or ferrite_size_errors(img + b"\xFF" * (FERRITE_MAX + 1 - len(img)))):
+        print("FAIL the 948 KB Ferrite limit (ferrite#523)"); fails += 1
     # BACKUP-12.3: stock's menu tiles go into the padding at 0x7D000; erased flash or code don't.
     tiles = bytearray()
     for t in range(24):
@@ -266,7 +284,7 @@ def main():
 
     if a.cmd == "pack":
         img = open(a.bin, "rb").read()
-        errs = check_image(img)
+        errs = check_image(img) + ferrite_size_errors(img)
         if errs:
             sys.exit("refusing to pack:\n  " + "\n  ".join(errs))
         btf = pack(img, key=bytes.fromhex(a.key) if a.key else None)

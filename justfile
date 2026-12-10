@@ -43,7 +43,11 @@ test *args:
 lint:
     cargo clippy -q --all-targets -- -D warnings
     cargo fw-clippy -q -- -D warnings
+    cargo fw-clippy -q --features tx -- -D warnings
+    cargo fw-clippy -q --features tx-bench -- -D warnings
+    cargo fw-clippy -q --features bench -- -D warnings
     cargo fw-reader-clippy -q -- -D warnings
+    cargo fw-restorer-clippy -q -- -D warnings
     @echo "lint: ok"
 
 # Build an image: receive, tx, tx-bench, reader (more: tools/mkbtf.sh's usage) -> target/*.btf and .ffw
