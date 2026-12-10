@@ -828,7 +828,11 @@ def run_parallel(a, sel):
     tmp = tempfile.mkdtemp(prefix="uitest-j-")
     order = {(t.module, t.name): i for i, t in enumerate(sel)}
     times = last_times()
-    queue = sorted(units(sel), key=lambda u: -sum(times.get((t.module, t.name), 40 if t.slow else 5) for t in u))
+    # A test that resets the radio (needs "reset") goes last, whatever its time: on the simulator it takes the
+    # sample's satellites and waypoints with it, and the tests behind it on that simulator skipped or failed
+    # (Dec 10, 2026: slowest first put it near the front once earlier results gave its 24 s).
+    resets = lambda u: any("reset" in (t.needs or ()) for t in u)
+    queue = sorted(units(sel), key=lambda u: (resets(u), -sum(times.get((t.module, t.name), 40 if t.slow else 5) for t in u)))
     total = len(queue)
     lock, done, procs = threading.Lock(), [], []
     b = subprocess.run(["cargo", "build", "-q", "-p", "ferrite-sim"], cwd=FERRITE)  # once, before the workers start
