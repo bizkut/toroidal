@@ -129,7 +129,7 @@ def settings_in_other_groups_reachable_and_live(t):
     walk(t, [p for p in t.state.paths if p not in UNSAFE and p.split()[1] not in GROUPS])
 
 
-@test("TX-2", "SETUP-8", pages=("ExtendTx", "Group", "Status"))
+@test("TX-2", "SETUP-8", pages=("ExtendTx", "Group", "Status"), first=True)
 def extend_tx_warns_first_and_shows_on_status(t):
     """Extend TX is off by default; turning it on (0 8 8) shows its warning first, where BACK keeps it off; its
     state is on the Status page, never in the status bar. The test never turns it on: OK on the warning would mark

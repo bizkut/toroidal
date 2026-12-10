@@ -111,9 +111,10 @@ class Skip(Exception):
 
 
 class Test:
-    def __init__(self, fn, rules, where, slow, needs, smoke, xfail, pages, sim_args=()):
+    def __init__(self, fn, rules, where, slow, needs, smoke, xfail, pages, sim_args=(), first=False):
         self.fn, self.rules, self.where, self.slow, self.needs, self.smoke = fn, list(rules), where, slow, needs, smoke
         self.sim_args = tuple(sim_args or ())
+        self.first = first
         self.xfail = xfail
         self.pages = tuple(pages) if pages else ()
         self.name = fn.__name__
@@ -121,16 +122,18 @@ class Test:
         self.doc = (fn.__doc__ or "").strip().split("\n")[0]
 
 
-def test(*rules, where="both", slow=False, needs=None, smoke=False, xfail=None, pages=None, sim_args=None):
+def test(*rules, where="both", slow=False, needs=None, smoke=False, xfail=None, pages=None, sim_args=None, first=False):
     """Register a test: the rule IDs it checks; where it runs (both, radio, sim); slow (waits on timers);
     needs: the build flavours it needs (("tx", "tx-dry") for a transmit build's screens), else any, and the CAPS
     it needs (("bench",), ("keyup",), ("bt",), ...); smoke: in
     the short set bench.py runs beside the SDR suite; xfail: a known deviation from the rule (the reason): a
     failure is reported as xfail (not a run failure, recorded ✗), a pass as xpass (fixed: drop the mark);
     pages: the screens it visits, by readback id ("Home", "Quick", "Zones"), for --page; sim_args: the simulator's
-    command-line flags for the state it needs (--sim auto starts one with them for this test alone)."""
+    command-line flags for the state it needs (--sim auto starts one with them for this test alone); first: it
+    checks something another test changes for good (a warning shown once), so --sim auto runs it ahead of the
+    others whatever its time."""
     def deco(fn):
-        REGISTRY.append(Test(fn, rules, where, slow, needs, smoke, xfail, pages, sim_args))
+        REGISTRY.append(Test(fn, rules, where, slow, needs, smoke, xfail, pages, sim_args, first))
         return fn
     return deco
 

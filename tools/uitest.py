@@ -832,7 +832,10 @@ def run_parallel(a, sel):
     # sample's satellites and waypoints with it, and the tests behind it on that simulator skipped or failed
     # (Dec 10, 2026: slowest first put it near the front once earlier results gave its 24 s).
     resets = lambda u: any("reset" in (t.needs or ()) for t in u)
-    queue = sorted(units(sel), key=lambda u: (resets(u), -sum(times.get((t.module, t.name), 40 if t.slow else 5) for t in u)))
+    # A test marked first goes ahead of them all (what it checks, another test changes for good: Extend TX's
+    # warning, shown once, which txchecks.emergency_refusal_toast accepts).
+    first = lambda u: any(t.first for t in u)
+    queue = sorted(units(sel), key=lambda u: (resets(u), not first(u), -sum(times.get((t.module, t.name), 40 if t.slow else 5) for t in u)))
     total = len(queue)
     lock, done, procs = threading.Lock(), [], []
     b = subprocess.run(["cargo", "build", "-q", "-p", "ferrite-sim"], cwd=FERRITE)  # once, before the workers start
