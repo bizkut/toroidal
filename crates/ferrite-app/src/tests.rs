@@ -1152,6 +1152,7 @@ mod resume;
 mod permit;
 /// PTT B's setting (KEY-7.7).
 mod ptt_b;
+mod hf_ptt;
 /// Dim and Dark after (DISP-15.8, DISP-15.9).
 mod dim;
 /// The BK4829's voice filters (SND-15).

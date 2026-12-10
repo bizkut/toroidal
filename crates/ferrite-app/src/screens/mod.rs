@@ -332,9 +332,14 @@ pub trait View: Copy {
     /// The knob, +1 per click clockwise.
     fn knob(self, _app: &mut App, _d: i32, _store: &impl ChannelStore) {}
 
-    /// PTT down or up. By default, down transmits from home (KEY-7: from any screen, going home first).
+    /// PTT down or up. By default, down transmits from home (KEY-7: from any screen, going home first); in HF mode,
+    /// on a screen over it (the recent list, the Status page), on HF mode's frequency without going home (HF-23.2:
+    /// home first left HF mode and keyed slot B on PTT B, the Discord report).
     fn ptt(self, app: &mut App, down: bool) {
         if down {
+            if hf::in_hf(app) {
+                return hf::transmit(app);
+            }
             nav::transmit(app);
         }
     }

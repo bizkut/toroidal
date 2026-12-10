@@ -350,9 +350,16 @@ impl Watchdog {
     }
 }
 
-/// The workspace (`ferrite/`).
+/// The workspace (`ferrite/`). The path is baked in at build time: a build folder shared between worktrees can keep
+/// one built in a worktree since removed, so a missing path says so instead of a bare "No such file" later.
 pub fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+    let dir = env!("CARGO_MANIFEST_DIR");
+    assert!(
+        Path::new(dir).is_dir(),
+        "stale build: ferrite-fuzzkit was built in another worktree ({dir}, gone now); touch its sources \
+         (crates/ferrite-fuzzkit/src/lib.rs) or use this worktree's own CARGO_TARGET_DIR"
+    );
+    Path::new(dir).join("../..")
 }
 
 /// The test data checkout, by the one rule every test and tool follows (`tools/testdata.sh` is the shell copy):

@@ -608,7 +608,11 @@ impl SimCore {
                 }
             }
             // The APRS task, once a second (APRS-15 to APRS-20): arrivals notify, packets key C for a moment.
-            if now / 1000 != self.aprs_s {
+            // TX-51, HF-6.1: none of it while HF mode, the scope, the counter, tone search or the satellite screen
+            // runs (nothing heard, beacons and messages wait), as the firmware's APRS task skips its tick.
+            if now / 1000 != self.aprs_s && app.auto_tx_paused() {
+                self.aprs_s = now / 1000;
+            } else if now / 1000 != self.aprs_s {
                 self.aprs_s = now / 1000;
                 let relay_ok = ferrite_core::txplan::relay_ok(app.tuned_freq(app.active()), app.aprs_freq());
                 // APRS-29: beacons alone run the beacon's timer too (the card's countdown).

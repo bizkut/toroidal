@@ -328,6 +328,28 @@ fn beacon_key_up_and_unkey() {
     heard(&s, Some(0));
 }
 
+/// TX-46, TX-26.1 (ferrite#354: a radio shut off at the unkey on UHF High, 434 MHz): a PTT key-up on the UHF chip at
+/// High with the end tone. Once the PA is driven, REG_30 only switches between the microphone's 0xC1FE and tone
+/// transmit's 0xC3FA (the end tone): never stock's 0x0200-or-0 step, which takes the chip out of transmit with the PA
+/// still biased. The PA drive goes to 0 first, and only then does REG_30 go to 0.
+#[test]
+fn tx_46_uhf_high_unkey_never_leaves_transmit_with_the_pa_driven() {
+    let mut s = a_heard();
+    s.record(true);
+    ok(&mut s, &[Ev::KeyUp(Key::Ptt, B), Ev::Tick, Ev::Unkey, Ev::Tick, Ev::Tick]);
+    let log = s.take_log();
+    assert!(log.iter().any(|l| l == "pin Sel(UhfTx)=1"), "keyed on the UHF path: {log:?}");
+    // the PA driven: from its first non-zero level to its drive back to 0
+    let up = log.iter().position(|l| l.starts_with("pa ") && l != "pa 0").expect("the PA driven");
+    let down = up + log[up..].iter().position(|l| l == "pa 0").expect("the PA back to 0 at the unkey");
+    let reg30 = |l: &str| l.strip_prefix("bk1 30=").map(str::to_owned);
+    let keyed: Vec<_> = log[up..down].iter().filter_map(|l| reg30(l)).collect();
+    assert!(keyed.iter().any(|v| v == "C3FA"), "the end tone switched to tone transmit: {keyed:?}");
+    assert!(keyed.iter().all(|v| v == "C1FE" || v == "C3FA"), "REG_30 left transmit with the PA driven: {keyed:?}");
+    assert_eq!(log[down..].iter().find_map(|l| reg30(l)).as_deref(), Some("0000"), "REG_30 off after the PA, not before");
+    heard(&s, Some(0));
+}
+
 /// XB-*: the repeater: start, a pass relayed (key-up and unkey), stop; the slot heard again at home.
 #[test]
 fn crossband_start_pass_stop() {

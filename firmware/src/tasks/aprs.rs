@@ -135,10 +135,9 @@ impl Aprs {
         // KISS-6: the cable (0 9 2 3 on KISS, or 0 5 8 on Cable) or Bluetooth (0 5 8, with Bluetooth on).
         let kiss_cable = app.settings().kiss_on_cable();
         let kiss_on = app.kiss_on(); // PWR-24: none in Low Power Mode. KISS-9: C is the APRS slot meanwhile (`App::aprs_c`)
-        let on = app.aprs_on();
         let send = app.aprs_sending();
         let paused = app.auto_tx_paused(); // TX-51: HF mode, the scope, the counter, tone search, the satellite screen
-        let decode = on || kiss_on || app.aprs_flag_decode(); // APRS-22
+        let decode = app.aprs_decoding(); // APRS-22; HF-6.1: off in HF mode
         // KISS-13: a client's frame doesn't outlive KISS (nor wait in Low Power Mode, PWR-24).
         if !kiss_on {
             self.kiss_q.clear();

@@ -630,6 +630,12 @@ impl App {
         !self.set.aprs_mode && !self.low_power() && !s.vfo_mode && s.ch.is_some_and(|c| c.flags & crate::chan::FLAG_APRS != 0)
     }
 
+    /// The APRS decoder runs (APRS-22): APRS mode, KISS or a channel flagged APRS; never in HF mode (HF-6.1: what
+    /// it heard there was HF mode's audio, not the APRS slot's; the Discord report, 0.9.11).
+    pub fn aprs_decoding(&self) -> bool {
+        (self.aprs_on() || self.kiss_on() || self.aprs_flag_decode()) && !crate::screens::hf::in_hf(self)
+    }
+
     /// Automatic beacons are on (0 5 6 1 timed or smart; APRS-24), and only with 0 5 3 on On or Tracker: 0 5 3 is
     /// the master switch, so beacons never hold C or go out with it Off (APRS-29.1, decision 439; Alex: "if aprs is
     /// off dont beacon", ferrite#101). Manual ("Beacon now" only) doesn't count.

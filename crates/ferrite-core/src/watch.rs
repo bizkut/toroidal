@@ -1435,6 +1435,23 @@ mod sim {
         assert_eq!((o.defer, o.chip[0]), (0, Some(0)), "no APRS slot: an ordinary frequency");
     }
 
+    /// APRS-21.2.1 (ferrite#487, #490): a scan on A stopped on the APRS frequency while C listens there defers to C,
+    /// a channel scan or a range scan (SCAN-21's chip kept for the scanning slot doesn't win over C): A is in
+    /// [`Out::defer`] and never has a chip. The Radio task's tick steps such a slot on as a quiet stop from `defer`;
+    /// that step is firmware (`tasks/radio/tick.rs`) and is checked on the radio (APRS-21.2.1's test-plan entry).
+    #[test]
+    fn aprs_21_2_1_a_scan_on_the_aprs_frequency_defers_to_c() {
+        for scan in [0, 0b001] {
+            let c = Cfg { freq: [APRS, B70, APRS], aprs: 0b100, scan, ..aprs(0b111, 0b100) };
+            let mut w = Watch::new();
+            for now in (0..3_000).step_by(10) {
+                let o = w.tick(now, &c, [false; 2], false);
+                assert_eq!((o.defer, o.defer_to), (0b001, Some(2)), "scan {scan:#b} at {now}");
+                assert!(!o.chip.contains(&Some(0)), "scan {scan:#b} at {now}: A has no chip of its own");
+            }
+        }
+    }
+
     /// APRS-21.1, HOME-15: a muted priority slot still keeps its chip for the packet (its decoder listens), unheard.
     #[test]
     fn muted_aprs_slot_still_holds_the_packet() {

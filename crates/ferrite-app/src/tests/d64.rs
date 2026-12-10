@@ -25,6 +25,34 @@ fn mode_follows_the_region() {
     }
 }
 
+/// VFO-2, SETUP-7, NAV-2, VFO-11 (ferrite#460, under discussion): today's spec, pinned. A band change brings the new
+/// band's default mode for the region, whatever mode the slot was in: in the UK the user's wide FM becomes NFM at
+/// ◀▶, and coming back to the first band brings back its frequency (VFO-1) but not the mode. A frequency typed on
+/// another band does the same; one typed on the same band keeps the mode. If #460 settles on a mode remembered per
+/// band, this test changes with the rule.
+#[test]
+fn vfo_2_a_band_change_brings_the_regions_default_mode() {
+    let mut t = T::new();
+    t.app.set_region(Some(Region::Uk), false);
+    let mode = |t: &T| (t.app.slot(0).cfg().mode, t.app.slot(0).cfg().narrow);
+    assert_eq!(mode(&t), (1, true), "NFM: the UK's default");
+    t.app.change(crate::slot::Item::Mode, -1);
+    assert_eq!(mode(&t), (0, false), "the user's wide FM");
+    let here = t.freq();
+    t.tap(Key::Right);
+    assert_eq!(crate::slot::band_name(t.freq()), "Marine");
+    assert_eq!(mode(&t), (1, true), "◀▶: the band's default for the region, not the user's FM");
+    t.tap(Key::Left);
+    assert_eq!(t.freq(), here, "VFO-1: the frequency comes back");
+    assert_eq!(mode(&t), (1, true), "the mode doesn't (ferrite#460)");
+    t.app.change(crate::slot::Item::Mode, -1);
+    assert_eq!(mode(&t), (0, false));
+    crate::screens::entry::tune_vfo(&mut t.app, 0, here + 2_500);
+    assert_eq!(mode(&t), (0, false), "a frequency on the same band keeps the mode");
+    crate::screens::entry::tune_vfo(&mut t.app, 0, mhz(446));
+    assert_eq!(mode(&t), (1, true), "a frequency on another band: its default");
+}
+
 /// TSRCH-9: on a channel # saves the found tone into the record.
 #[test]
 fn tone_search_hash_saves() {

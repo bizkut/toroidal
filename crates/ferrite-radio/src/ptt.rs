@@ -72,4 +72,23 @@ mod mic_tests {
         assert_eq!(mic_src(true, PTT_A | PTT_EXT), MIC_SRC_SPK, "the speaker mic's PTT held too");
         assert_eq!(mic_src(true, 0), MIC_SRC_SPK, "no PTT (VOX, the link, data): stock's, the speaker mic");
     }
+
+    /// SND-12.7 (ferrite#475: both mics live with a MIC950 when keying on the radio): with a speaker mic plugged in,
+    /// every combination of PTT inputs picks exactly one mic. The radio's PTT (A or B) without the speaker mic's
+    /// takes the radio's mic, so the route (PE1, high for the speaker mic only) is low and the speaker mic isn't
+    /// routed; any press of the speaker mic's PTT, or none (VOX, the link, data), takes the speaker mic alone.
+    /// Unplugged, no choice is made. (Whether the speaker mic still reaches the chip with PE1 low is the hardware's:
+    /// SND-12.7's radio check with a MIC950.)
+    #[test]
+    fn snd_12_7_one_mic_for_every_ptt_with_a_speaker_mic() {
+        for pressed in 0..8u8 {
+            let p = (if pressed & 1 != 0 { PTT_A } else { 0 }) | (if pressed & 2 != 0 { PTT_B } else { 0 }) | (if pressed & 4 != 0 { PTT_EXT } else { 0 });
+            assert_eq!(mic_src(false, p), MIC_SRC_NONE, "unplugged, {p:#b}");
+            let src = mic_src(true, p);
+            let radio_ptt = p & (PTT_A | PTT_B) != 0 && p & PTT_EXT == 0;
+            assert_eq!(src, if radio_ptt { MIC_SRC_RADIO } else { MIC_SRC_SPK }, "plugged, {p:#b}");
+            let route_spk = src == MIC_SRC_SPK; // PE1, as the Radio task sets it (`mic_route`)
+            assert_ne!(route_spk, src == MIC_SRC_RADIO, "exactly one mic, {p:#b}");
+        }
+    }
 }

@@ -1407,14 +1407,20 @@ impl App {
             if matches!(self.screen, Screen::Compose(c) if !c.quick_edit_on()) {
                 return screens::msgs::send(self, store);
             }
-            if self.pager_on() && self.aprs_slot(s) {
+            // HF-23.2 (Discord report, 0.9.11): in HF mode no PTT is a slot's: the screen keys HF mode's frequency
+            // ([`screens::hf::transmit`]), so the APRS slot's compose, the pager's Pages and a slot's scan
+            // (paused, HF-6) are left alone. With C the active APRS slot, PTT A opened compose and left HF mode.
+            let hf = screens::hf::in_hf(self);
+            if !hf && self.pager_on() && self.aprs_slot(s) {
                 return self.open(Dest::Pages); // DEC-21: PTT on the pager slot opens Pages, never transmits
             }
-            if self.aprs_slot(s) {
+            if !hf && self.aprs_slot(s) {
                 return self.open(Dest::Compose);
             }
             self.ptt_slot = s;
-            self.scan_ptt(s, store);
+            if !hf {
+                self.scan_ptt(s, store);
+            }
             self.screen.ptt(self, true);
         }
     }
