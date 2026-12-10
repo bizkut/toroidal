@@ -450,13 +450,14 @@ fn dstar_found(h: ferrite_core::dstar::Heard) {
     crate::chan::TERM_WAKE.signal(()); // the UI task takes it now, not at its next timed pass
 }
 
-/// DSTAR-5: the receiver's voice frames to the UI task, for the tape, a chunk at a time while its queue has room
-/// for them beside a transmission's news (two of its four places stay free for that); the rest wait in the slot.
+/// DSTAR-5, DSTAR-6: the receiver's voice frames to the UI task, for the tape, a chunk at a time while its queue has
+/// room for them beside a transmission's news (two of its four places stay free for that); the rest wait in the
+/// slot. The data bytes sent beside the voice go the same way when no voice waits.
 #[inline(never)]
 fn voice_out(d: &mut ferrite_core::dstar::Rx) {
     let mut sent = false;
     while DSTAR_RX.free_capacity() > 2 {
-        let Some(h) = d.chunk() else { break };
+        let Some(h) = d.chunk().or_else(|| d.data()) else { break };
         let _ = DSTAR_RX.try_send(h);
         sent = true;
     }

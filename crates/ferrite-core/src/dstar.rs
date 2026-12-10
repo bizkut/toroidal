@@ -22,11 +22,18 @@
 //!   The radio's own audio is muted and nothing is received while it plays (the signal and the speaker share a
 //!   line); a key-up or leaving the screen stops it, and a transmission that has started by then is received
 //!   instead. The speaker stays off on a slot that is muted or turned off. Nothing plays on a radio whose SPI flash
-//!   can't be written. The tape is not kept: the next transmissions go over it, and nothing reads it after a
-//!   power-off.
+//!   can't be written. Of a transmission that was lost (it never sent its end), the frames after its last good one
+//!   are noise and are not played. The tape is not kept: the next transmissions go over it, and nothing reads it
+//!   after a power-off.
+//! - **DSTAR-6:** A position sent beside the voice is kept with its station: a D-PRS sentence (an APRS position
+//!   behind `$$CRC` and a CRC that must match) or GPS sentences (`$GPRMC`, `$GPGGA`, their checksums right and a
+//!   fix in them). The screen shows it as it shows an APRS station's.
 
 pub use udstar;
 use udstar::{End, Event, Header, Receiver};
+
+/// Data bytes a [`Heard::Data`] carries at the most.
+pub const DATA: usize = 40;
 
 /// The message's length.
 pub const MESSAGE: usize = udstar::slow::MESSAGE;
@@ -40,10 +47,10 @@ pub type Frame = [u8; FRAME];
 pub const CHUNK: usize = 4;
 /// The voice frames that wait in the decoder slot: on their way to the tape as they are received (the UI task
 /// takes them when it has a turn, the SPI flash when it has finished an erase), and read ahead from the tape as
-/// they are played: 7.3 s. As many as fit the slot beside the receiver and the vocoder without the slot growing
+/// they are played: 7.2 s. As many as fit the slot beside the receiver and the vocoder without the slot growing
 /// past its largest decoder, SSTV's (`decoders`' check): the radio has no RAM to give it (`tools/stackcheck.py
 /// --nested`).
-pub const FIFO_FRAMES: usize = 365;
+pub const FIFO_FRAMES: usize = 360;
 /// DSTAR-5: a transmission shorter than this is not played (frames: half a second).
 pub const PLAY_MIN_FRAMES: u16 = 25;
 /// DSTAR-5: how long after a transmission's end its voice plays.
@@ -55,7 +62,7 @@ pub const PLAY_HZ: u32 = 2 * umbe::RATE_HZ;
 /// leaves it room. The volume knob, after the amplifier's input, sets how loud.
 const PLAY_GAIN: f32 = 4.0;
 
-/// What the decoder heard, for the UI task (DSTAR-3, DSTAR-5): 44 bytes.
+/// What the decoder heard, for the UI task (DSTAR-3, DSTAR-5, DSTAR-6): 42 bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Heard {
     /// A transmission starts with this header (`again` false; `wrong`: the bits corrected, of 660), or this is its
@@ -68,9 +75,13 @@ pub enum Heard {
     /// The transmission ended.
     End(End),
     /// DSTAR-5: its next `n` voice frames, for the tape (the first `n` of `frames`); `last`: its last ones (with
-    /// none, if the others had all gone). These come in order and none is dropped; the transmission's other news
-    /// may pass them.
-    Voice { n: u8, last: bool, frames: [u8; CHUNK * FRAME] },
+    /// none, if the others had all gone), and then `cut`: how many frames at its end are noise, not voice (a
+    /// transmission that was lost: the frames after its last good one). These come in order and none is dropped;
+    /// the transmission's other news may pass them.
+    Voice { n: u8, last: bool, cut: u16, frames: [u8; CHUNK * FRAME] },
+    /// DSTAR-6: the next `n` bytes of the data sent beside the voice (GPS sentences, D-PRS: text lines), in order.
+    /// Some may be missing (a busy UI task): whoever reads them checks each line's own checksum.
+    Data { n: u8, bytes: [u8; DATA] },
     /// DSTAR-5: its voice starts playing: this many frames of 20 ms. Nothing is received until [`Heard::Played`].
     Play { frames: u16 },
     /// DSTAR-5: the voice has played (or was stopped): the radio listens again.
@@ -137,6 +148,14 @@ pub struct Rx {
     /// The frames in waiting that are the end of a transmission that has ended (they go out before any others,
     /// the last of them marked); None once they have, and while one is received.
     tail: Option<u16>,
+    /// The frames in a row, up to the last one received, that look like noise (more than 2 bits from their Golay
+    /// codewords, `umbe::frame::distance`: noise nearly always is, a frame received well never); and of the
+    /// transmission that ended, how many at its end are noise.
+    bad: u16,
+    cut: u16,
+    /// DSTAR-6: data bytes waiting to go as a [`Heard::Data`].
+    data: [u8; DATA],
+    data_len: u8,
     voice: umbe::Decoder,
     /// Decoded samples not yet played: `have` of them from `pcm[0]`, and the last one played.
     pcm: [i16; AHEAD],
@@ -147,23 +166,58 @@ pub struct Rx {
 impl Rx {
     /// `rate_hz`: the decoder's audio rate (19200 to 48000 samples/s).
     pub const fn new(rate_hz: u32) -> Self {
-        Rx { rx: Receiver::new(rate_hz), fifo: Fifo::new(), tail: None, voice: umbe::Decoder::new(), pcm: [0; AHEAD], have: 0, last: 0 }
+        Rx {
+            rx: Receiver::new(rate_hz),
+            fifo: Fifo::new(),
+            tail: None,
+            bad: 0,
+            cut: 0,
+            data: [0; DATA],
+            data_len: 0,
+            voice: umbe::Decoder::new(),
+            pcm: [0; AHEAD],
+            have: 0,
+            last: 0,
+        }
     }
 
     /// One sample of discriminator audio: the receiver's news to `found`, the voice frames into waiting for
-    /// [`Rx::chunk`].
+    /// [`Rx::chunk`], the data bytes for [`Rx::data`].
     pub fn push(&mut self, x: i16, mut found: impl FnMut(Heard)) {
-        let (fifo, tail) = (&mut self.fifo, &mut self.tail);
-        self.rx.push(x, |e| {
+        let Rx { rx, fifo, tail, bad, cut, data, data_len, .. } = self;
+        rx.push(x, |e| {
             match e {
-                Event::Voice(f) => fifo.push(f),
-                Event::End(_) => *tail = Some(fifo.len),
+                Event::Voice(f) => {
+                    fifo.push(f);
+                    *bad = if umbe::frame::distance(f) > 2 { bad.saturating_add(1) } else { 0 };
+                }
+                Event::Data(d) => {
+                    // (bytes past what waits are dropped: the line they belong to fails its checksum)
+                    let at = *data_len as usize;
+                    let n = d.len().min(DATA - at);
+                    data[at..at + n].copy_from_slice(&d[..n]);
+                    *data_len += n as u8;
+                }
+                // DSTAR-5: lost, the frames since the last good one are noise; ended, they are all its voice
+                Event::End(end) => (*tail, *cut, *bad) = (Some(fifo.len), if end == End::Lost { *bad } else { 0 }, 0),
+                Event::Header { again: false, .. } | Event::Sync => *bad = 0,
                 _ => {}
             }
             if let Some(h) = Heard::of(&e) {
                 found(h);
             }
         });
+    }
+
+    /// DSTAR-6: the data bytes that wait, once there are nearly [`DATA`] of them or the transmission is over. The
+    /// caller sends them if it has room to, and drops them if not.
+    pub fn data(&mut self) -> Option<Heard> {
+        let n = self.data_len;
+        if n == 0 || (n as usize) + 5 <= DATA && self.rx.busy() {
+            return None;
+        }
+        self.data_len = 0;
+        Some(Heard::Data { n, bytes: self.data })
     }
 
     /// A transmission is being received.
@@ -190,14 +244,14 @@ impl Rx {
         }
         let last = tail.is_some_and(|t| t == n);
         self.tail = tail.map(|t| t - n).filter(|_| !last);
-        Some(Heard::Voice { n: n as u8, last, frames })
+        Some(Heard::Voice { n: n as u8, last, cut: if last { self.cut } else { 0 }, frames })
     }
 
     /// The tape starts playing: the vocoder fresh, as at a transmission's start, and nothing in waiting. (The
     /// receiver starts over too: nothing is heard meanwhile.)
     pub fn play_start(&mut self) {
         self.fifo.clear();
-        self.tail = None;
+        (self.tail, self.bad, self.cut, self.data_len) = (None, 0, 0, 0);
         self.voice.reset();
         (self.have, self.last) = (0, 0);
         self.rx.flush(|_| {});
@@ -387,7 +441,7 @@ pub(crate) mod tests {
         let mut rx = Rx::new(RATE_HZ);
         let (_, chunks) = hear(&mut rx, &audio(0, 60, 100));
         assert_eq!(frames_of(&chunks).len(), 60);
-        assert_eq!(chunks.last(), Some(&Heard::Voice { n: 0, last: true, frames: [0; CHUNK * FRAME] }));
+        assert_eq!(chunks.last(), Some(&Heard::Voice { n: 0, last: true, cut: 0, frames: [0; CHUNK * FRAME] }));
     }
 
     /// DSTAR-5: with nobody taking the chunks (the UI task away), two transmissions wait one behind the other and
@@ -414,6 +468,75 @@ pub(crate) mod tests {
         assert_eq!((frames_of(&a).len(), frames_of(&b).len()), (30, 22));
     }
 
+    /// D-STAR's own silence frame: one the vocoder takes with no bit to correct.
+    const CLEAN: Frame = [0x9E, 0x8D, 0x32, 0x88, 0x26, 0x1A, 0x3F, 0x61, 0xE8];
+
+    /// DSTAR-5: a transmission that is lost (its signal gone with no end pattern, and noise decoded until the
+    /// receiver gives up) says with its last chunk how many frames at its end are noise: those after its last
+    /// good one. No other chunk cuts anything.
+    #[test]
+    fn dstar_5_a_lost_one_cuts_its_noise() {
+        assert_eq!(umbe::frame::distance(&CLEAN), 0);
+        let mut bits = Vec::new();
+        udstar::encode::start(&header(), |b| bits.push(b));
+        let mut data = udstar::encode::DataFrames::new();
+        for _ in 0..60 {
+            let d = data.next(|| udstar::slow::NO_DATA);
+            udstar::encode::frame(&CLEAN, d, |b| bits.push(b));
+        }
+        // where the signal was: 80 frames' worth of any bits
+        let mut x = 0x1234_5678u32;
+        for _ in 0..80 * 96 {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            bits.push(x & 1 != 0);
+        }
+        let sound: Vec<i16> = bits.iter().flat_map(|&b| [if b { 3000 } else { -3000 }; 5]).collect();
+        let mut rx = Rx::new(RATE_HZ);
+        let (news, chunks) = hear(&mut rx, &sound);
+        assert_eq!(news.last(), Some(&Heard::End(End::Lost)));
+        let total = frames_of(&chunks).len();
+        let Some(Heard::Voice { last: true, cut, .. }) = chunks.last() else { panic!("{:?}", chunks.last()) };
+        assert!(total >= 80, "{total} frames before the receiver gave up");
+        assert_eq!(total - *cut as usize, 60, "{total} frames, {cut} of them cut");
+        assert!(chunks[..chunks.len() - 1].iter().all(|c| matches!(c, Heard::Voice { last: false, cut: 0, .. })));
+    }
+
+    /// DSTAR-6: the data bytes sent beside the voice come out in order, in pieces of up to 40, what is left when
+    /// the transmission ends; and what crosses to the UI task is still 42 bytes.
+    #[test]
+    fn dstar_6_data_in_pieces() {
+        assert_eq!(core::mem::size_of::<Heard>(), 42);
+        let text = b"$$CRCCE3E,AE5PL-T>API282,DSTAR*:!3302.39N/09644.66W>/\r";
+        let mut blocks = text.chunks(5).map(|c| {
+            let mut b = [0x66; 6];
+            b[0] = 0x30 | c.len() as u8;
+            b[1..1 + c.len()].copy_from_slice(c);
+            b
+        });
+        let mut bits = Vec::new();
+        udstar::encode::start(&header(), |b| bits.push(b));
+        let mut data = udstar::encode::DataFrames::new();
+        for n in 0..63 {
+            let d = data.next(|| blocks.next().unwrap_or(udstar::slow::NO_DATA));
+            udstar::encode::frame(&frame(n), d, |b| bits.push(b));
+        }
+        bits.truncate(bits.len() - 24);
+        udstar::encode::end(|b| bits.push(b));
+        let sound: Vec<i16> = bits.iter().flat_map(|&b| [if b { 3000 } else { -3000 }; 5]).chain([0; 2400]).collect();
+        let mut rx = Rx::new(RATE_HZ);
+        let mut pieces: Vec<Vec<u8>> = Vec::new();
+        for block in sound.chunks(64) {
+            block.iter().for_each(|&x| rx.push(x, |_| {}));
+            while let Some(Heard::Data { n, bytes }) = rx.data() {
+                pieces.push(bytes[..n as usize].to_vec());
+            }
+        }
+        assert_eq!(pieces.concat(), text);
+        assert_eq!(pieces.iter().map(Vec::len).collect::<Vec<_>>(), [40, 14]);
+    }
+
     /// DSTAR-5: frames played are every one through the vocoder in order, sample for sample, then mid-scale.
     #[test]
     fn dstar_5_plays_the_frames() {
@@ -423,7 +546,8 @@ pub(crate) mod tests {
         assert!(want.iter().filter(|&&c| c.abs_diff(2048) > 20).count() > want.len() / 4, "the test frames make sound");
         assert_eq!(played[..want.len()], want[..]);
         // (the first sample after the voice is half-way from its last one to nothing)
-        assert!(played[want.len() + 1..].iter().all(|&c| c == 2048) && played.len() - want.len() <= 2 * 128, "{} after {}", played.len(), want.len());
+        let after = played.get(want.len() + 1..).unwrap_or(&[]);
+        assert!(after.iter().all(|&c| c == 2048) && played.len() - want.len() <= 2 * 128, "{} after {}", played.len(), want.len());
     }
 
     /// DSTAR-5: frames that come late (the tape's next ones not read yet) leave a gap of mid-scale and nothing

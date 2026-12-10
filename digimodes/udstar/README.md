@@ -106,8 +106,8 @@ Built in, not yet tried on one. What is known and what isn't:
 
 - While the D-STAR screen is open the radio listens on the active slot's frequency in narrow FM with the receive
   high-pass and de-emphasis off (the APRS slot's data set-up), and the DSP task's decoder slot is this receiver's.
-  The firmware takes the header, the message and the end, and keeps the voice frames to play after the
-  transmission (`ferrite_core::dstar`); data bytes are dropped there for now.
+  The firmware takes the header, the message and the end, keeps the voice frames to play after the
+  transmission, and reads a position out of the data bytes (`ferrite_core::dstar`: D-PRS or GPS sentences).
 - The DSP task feeds decoders 24000 samples/s: 5 a bit.
 - The BK4829's receive audio falls away near 3.1 kHz; 4800 bit/s GMSK has most of its energy below 2.4 kHz, but
   whether that wall leaves the eye open is not measured.

@@ -18,3 +18,6 @@ First prototype.
   where a table of cosines took 1,787,000 and 1,015,000.
 - Tables split by how often they are read: `tables::per_frame` (slow flash will do) and `tables::per_sample` (the
   window's ramps, 392 B).
+- `frame::distance`: how many bits a frame's two Golay words are from their codewords, parity bits counted (0 to
+  6): tells noise (5 or 6, nearly always) from a frame received well, which mbelib's count of corrected data bits
+  doesn't.

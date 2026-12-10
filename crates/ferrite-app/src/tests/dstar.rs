@@ -399,3 +399,121 @@ fn dstar_5_play_with_the_screen_closed() {
     a.wait(200);
     assert_eq!(a.state(), "listening");
 }
+
+/// The D-PRS specification's example line: AE5PL at 33°02.39'N 96°44.66'W.
+const DPRS: &[u8] = b"$$CRCCE3E,AE5PL-T>API282,DSTAR*:!3302.39N/09644.66W>/\r";
+const DPRS_POS: crate::data::Pos = crate::data::Pos { lat: 330_398_330, lon: -967_443_330 };
+
+impl A {
+    /// Data bytes beside the voice, `chunk` at a time.
+    fn data(&mut self, bytes: &[u8], chunk: usize) {
+        for c in bytes.chunks(chunk) {
+            let mut b = [0u8; ferrite_core::dstar::DATA];
+            b[..c.len()].copy_from_slice(c);
+            self.heard(Heard::Data { n: c.len() as u8, bytes: b });
+        }
+    }
+
+    /// Row `name` of the station page for station `i`, as drawn.
+    fn row(&self, i: u16, name: &[u8]) -> Option<String> {
+        let s = self.s.dstar.get(i)?;
+        let k = crate::screens::dstar::ROWS.iter().position(|r| *r == name)?;
+        let mut v = ferrite_ui::text::Buf::<64>::new();
+        let fix = crate::data::Data::fix(&self.s).map(|f| f.pos);
+        crate::screens::dstar::row_value(&self.app, &s, fix, k, &mut v)?;
+        Some(String::from_utf8_lossy(v.as_bytes()).into_owned())
+    }
+}
+
+/// DSTAR-6: a D-PRS line beside a transmission's voice, its bytes in any events, puts the position with the
+/// transmission's station; it survives the end and a newer one (GPS sentences, this time) replaces it. A station with
+/// none has neither row.
+#[test]
+fn dstar_6_the_position_is_kept_and_replaced() {
+    let mut a = A::new();
+    a.s.dstar.clear();
+    a.listening(F1);
+    let h = hd(b"AE5PL   ", b"    ");
+    for chunk in [1, 3, 7, 40] {
+        a.s.dstar.clear();
+        a.heard(Heard::Header { header: h, wrong: 0, again: false });
+        assert_eq!(a.row(0, b"Position"), None, "no position yet: no row");
+        a.data(DPRS, chunk);
+        a.heard(Heard::End(End::Normal));
+        assert_eq!(a.s.dstar.get(0).unwrap().pos(), Some(DPRS_POS), "{chunk} at a time");
+    }
+    // the next transmission's GPS sentences: the newer position
+    a.heard(Heard::Header { header: h, wrong: 0, again: false });
+    a.data(b"$GPRMC,183205.00,A,4907.0760,N,12310.7900,W,0.02,,101226,,,A*", 40);
+    let x = b"GPRMC,183205.00,A,4907.0760,N,12310.7900,W,0.02,,101226,,,A".iter().fold(0u8, |x, b| x ^ b);
+    a.data(std::format!("{x:02X}\r\n").as_bytes(), 40);
+    a.heard(Heard::End(End::Normal));
+    assert_eq!(a.s.dstar.get(0).unwrap().pos(), Some(crate::data::Pos { lat: 491_179_333, lon: -1_231_798_333 }));
+    // a line cut by a missing byte, or after the transmission's end, changes nothing
+    a.heard(Heard::Header { header: h, wrong: 0, again: false });
+    a.data(&[&DPRS[..20], &DPRS[21..]].concat(), 40);
+    a.heard(Heard::End(End::Normal));
+    a.data(DPRS, 40);
+    assert_eq!(a.s.dstar.get(0).unwrap().pos(), Some(crate::data::Pos { lat: 491_179_333, lon: -1_231_798_333 }));
+}
+
+/// DSTAR-6 (with no header): a transmission heard by its sync alone has no station of its own; a D-PRS line in it
+/// gives its position to the station it names when that station is listed (AE5PL-T is AE5PL), not moving it or
+/// counting a transmission; one naming a station not listed, and GPS sentences (which name nobody), go nowhere.
+#[test]
+fn dstar_6_a_sync_only_transmission() {
+    let mut a = A::new();
+    a.s.dstar.clear();
+    a.listening(F1);
+    a.heard(Heard::Header { header: hd(b"AE5PL   ", b"    "), wrong: 0, again: false });
+    a.heard(Heard::End(End::Normal));
+    a.heard(Heard::Header { header: hd(b"VA7XYZ  ", b"FERR"), wrong: 0, again: false });
+    a.heard(Heard::End(End::Normal));
+    let before = a.s.dstar.get(1).unwrap();
+    a.heard(Heard::Sync);
+    a.data(DPRS, 9);
+    a.heard(Heard::End(End::Lost));
+    let s = a.s.dstar.get(1).unwrap();
+    assert_eq!((&s.my, s.count, s.at_s, s.pos()), (&before.my, before.count, before.at_s, Some(DPRS_POS)), "AE5PL's position, nothing else");
+    assert_eq!(a.s.dstar.get(0).unwrap().pos(), None);
+    a.s.dstar.clear();
+    a.heard(Heard::Sync);
+    a.data(DPRS, 40);
+    a.heard(Heard::End(End::Lost));
+    assert_eq!(a.s.dstar.len(), 0, "nobody listed: dropped");
+}
+
+/// DSTAR-6: the station page shows the position as an APRS station's does: its Position in the coordinate format
+/// (0 6 3), and the distance, compass point and bearing from the radio's fix; without a fix, "No GPS fix here".
+#[test]
+fn dstar_6_the_station_page() {
+    let mut a = A::new();
+    a.s.dstar.clear();
+    a.listening(F1);
+    a.heard(Heard::Header { header: hd(b"AE5PL   ", b"    "), wrong: 0, again: false });
+    a.data(DPRS, 40);
+    a.heard(Heard::End(End::Normal));
+    let pos = a.row(0, b"Position").expect("a Position row");
+    // as the APRS page draws it: DDM to a thousandth of a minute, cut (02.39' sent: 02.389' after APRS's microdegrees)
+    assert_eq!(pos, "33\u{b0}02.389'N 96\u{b0}44.659'W");
+    let here = crate::data::Data::fix(&a.s).expect("the sample has a fix").pos;
+    let (m, deg) = crate::screens::lists::dist_bearing(here, DPRS_POS);
+    let d = a.row(0, b"Distance").expect("a Distance row");
+    assert!(m > 1_000_000 && d.contains(" km \u{b7} ") && d.ends_with(&std::format!(" {deg}\u{b0}")), "{d}");
+    a.s.fix.set(None);
+    assert_eq!(a.row(0, b"Distance").as_deref(), Some("No GPS fix here"));
+    // the page draws with the rows, and with them redrawn as the fix comes back
+    a.tap(Key::Menu);
+    a.render();
+    a.s.fix.set(Some(crate::sample::Sample::sample_fix().unwrap()));
+    assert!(a.render().writes.iter().any(|&w| w > 0), "the distance redrawn with the fix");
+}
+
+/// DSTAR-6: the RAM the positions add to the D-STAR list: at most 150 bytes over its 584 before them (a position a
+/// station, and the line being assembled).
+#[test]
+fn dstar_6_ram() {
+    let n = core::mem::size_of::<crate::dstar::DstarLive>();
+    std::println!("DstarLive: {n} bytes");
+    assert!(n <= 584 + 150, "DstarLive is {n} bytes");
+}

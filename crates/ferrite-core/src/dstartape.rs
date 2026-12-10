@@ -57,25 +57,31 @@ pub struct Deck {
     pos: u32,
     /// The region's bytes from the writing place to here are erased.
     clean: u32,
-    /// The recording's frames: the `len` before `pos`.
+    /// The recording's frames: the `len` before `pos`, the last `cut` of them not voice.
     len: u32,
+    cut: u32,
 }
 
 impl Deck {
     /// Writing starts at frame `at`.
     pub const fn new(at: u32) -> Self {
         let pos = at % FRAMES;
-        Deck { pos, clean: pos * FRAME as u32 / SECTOR * SECTOR, len: 0 }
+        Deck { pos, clean: pos * FRAME as u32 / SECTOR * SECTOR, len: 0, cut: 0 }
     }
 
     /// A new recording starts where the last one ended.
     pub fn begin(&mut self) {
-        self.len = 0;
+        (self.len, self.cut) = (0, 0);
+    }
+
+    /// DSTAR-5: the recording's last `frames` are noise after a lost transmission: written, but not its voice.
+    pub fn cut(&mut self, frames: u32) {
+        self.cut = frames;
     }
 
     /// The recording: its first frame and how many.
     pub fn recording(&self) -> (u32, u32) {
-        ((self.pos + FRAMES - self.len) % FRAMES, self.len)
+        ((self.pos + FRAMES - self.len) % FRAMES, self.len.saturating_sub(self.cut))
     }
 
     /// `frames` (whole frames) are the recording's next: queued in `store`, behind the erase of each sector they
@@ -158,14 +164,14 @@ impl Recorder {
             Heard::Header { again: false, .. } | Heard::Sync => self.on_air = true,
             Heard::End(_) | Heard::Play { .. } | Heard::Played => self.on_air = false,
             Heard::Voice { .. } => self.held = Some((*h, now_ms)),
-            Heard::Header { .. } | Heard::Message(_) => {}
+            Heard::Header { .. } | Heard::Message(_) | Heard::Data { .. } => {}
         }
     }
 
     /// One turn: the chunk that waits goes to `store` once it has room. Some when a recording should play now: its
     /// first frame ([`addr`]) and how many, once.
     pub fn poll(&mut self, store: &impl TapeStore, now_ms: u32) -> Option<(u16, u16)> {
-        if let Some((Heard::Voice { n, last, frames }, since)) = self.held {
+        if let Some((Heard::Voice { n, last, cut, frames }, since)) = self.held {
             let gone = !store.usable() || now_ms.wrapping_sub(since) > HOLD_MS;
             if gone || store.room() >= ROOM {
                 self.held = None;
@@ -181,6 +187,7 @@ impl Recorder {
                 self.bad |= gone || !deck.put(&frames[..(n as usize).min(CHUNK) * FRAME], store);
                 if last {
                     self.recording = false;
+                    deck.cut(cut as u32);
                     let whole = !self.bad && deck.recording().1 >= PLAY_MIN_FRAMES as u32;
                     self.ended_ms = whole.then_some(now_ms);
                 }
@@ -370,7 +377,7 @@ mod tests {
     fn voice(from: usize, n: usize, last: bool) -> Heard {
         let mut frames = [0; CHUNK * FRAME];
         frames[..n * FRAME].copy_from_slice(&bytes(from, from + n));
-        Heard::Voice { n: n as u8, last, frames }
+        Heard::Voice { n: n as u8, last, cut: 0, frames }
     }
 
     /// A transmission of `n` frames given to the recorder a chunk a turn, 80 ms apart; the time after it.
@@ -404,6 +411,35 @@ mod tests {
 
         let now = record(&mut rec, &chip, 0, PLAY_MIN_FRAMES as usize - 1, 50_000);
         assert_eq!(rec.poll(&chip, now + 5000), None, "under half a second");
+    }
+
+    /// DSTAR-5: a lost transmission's noise at its end is not part of what plays; the next recording still goes
+    /// on behind it. One that is all noise doesn't play.
+    #[test]
+    fn dstar_5_noise_at_the_end_is_cut() {
+        let chip = Chip::new();
+        let mut rec = Recorder::new();
+        let lost = |rec: &mut Recorder, from: usize, n: usize, cut: u16, mut now: u32| {
+            rec.heard(&Heard::Sync, now);
+            for at in (0..n).step_by(CHUNK) {
+                let Heard::Voice { n: k, last, frames, .. } = voice(from + at, CHUNK.min(n - at), at + CHUNK >= n) else { unreachable!() };
+                rec.heard(&Heard::Voice { n: k, last, cut: if last { cut } else { 0 }, frames }, now);
+                assert_eq!(rec.poll(&chip, now), None);
+                now += 80;
+            }
+            rec.heard(&Heard::End(udstar::End::Lost), now);
+            now
+        };
+        let now = lost(&mut rec, 0, 100, 30, 1000);
+        let (a, n) = rec.poll(&chip, now + PLAY_AFTER_MS).expect("due");
+        assert_eq!(n, 70);
+        assert_eq!(chip.frames(a as u32, 70), (0..70).map(frame).collect::<Vec<_>>());
+        let now = record(&mut rec, &chip, 200, 40, now + 1000);
+        let (b, m) = rec.poll(&chip, now + PLAY_AFTER_MS).expect("the next one");
+        assert_eq!((b as u32, m), ((a as u32 + 100) % FRAMES, 40));
+        assert_eq!(chip.frames(b as u32, 40), (200..240).map(frame).collect::<Vec<_>>());
+        let now = lost(&mut rec, 0, 60, 60, now + 1000);
+        assert_eq!(rec.poll(&chip, now + 5000), None, "all noise");
     }
 
     /// DSTAR-5: nothing plays while the store still has the recording's writes to do, nor while the next

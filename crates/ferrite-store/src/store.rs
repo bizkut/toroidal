@@ -3113,7 +3113,7 @@ mod tests {
             for k in 0..CHUNK {
                 frames[k * FRAME..(k + 1) * FRAME].copy_from_slice(&frame(at + k));
             }
-            rec.heard(&Heard::Voice { n: CHUNK as u8, last: at + CHUNK == total, frames }, 1000);
+            rec.heard(&Heard::Voice { n: CHUNK as u8, last: at + CHUNK == total, cut: 0, frames }, 1000);
             assert_eq!(rec.poll(&s, 1000), None);
             assert!(rec.ready());
         }

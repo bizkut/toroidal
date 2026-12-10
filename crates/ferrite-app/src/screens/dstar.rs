@@ -9,6 +9,7 @@ use super::lists::*;
 use super::shared::*;
 use super::{Cx, Hints, View};
 use crate::chan::ChannelStore;
+use crate::data::Pos;
 use crate::dstar::{DstarLive, Rx, Station, NO_START};
 use crate::keys::{KeyEvent, Press};
 use crate::{App, Screen};
@@ -135,7 +136,7 @@ impl Dstar {
         i == 0 && l.rx() == Rx::Station && app.dstar_decoding(live)
     }
 
-    fn draw(self, app: &mut App, lcd: &mut impl Panel, live: &LiveAll, l: Option<&DstarLive>) {
+    fn draw(self, app: &mut App, lcd: &mut impl Panel, live: &LiveAll, l: Option<&DstarLive>, fix: Option<Pos>) {
         app.page(lcd, self.detail);
         // each station's age moves on its own minute (heard at any second): looked at each second, drawn only where
         // the text changed (the rows' own hashes); eight stations in RAM cost nothing to read
@@ -143,11 +144,13 @@ impl Dstar {
         let mut state = Buf::<32>::new();
         state_text(app, live, l, &mut state);
         let f = app.dstar_freq();
-        if !app.gate((self, l.map_or(0, |l| l.version()), state.as_bytes(), f, now_s)) {
+        // DSTAR-6: a station's distance moves with the radio's own position
+        let fix = fix.filter(|_| self.detail);
+        if !app.gate((self, l.map_or(0, |l| l.version()), state.as_bytes(), f, now_s, fix)) {
             return;
         }
         if self.detail {
-            self.draw_detail(app, lcd, live, l)
+            self.draw_detail(app, lcd, live, l, fix)
         } else {
             self.draw_list(app, lcd, live, l, &state, f)
         }
@@ -201,7 +204,7 @@ impl Dstar {
     }
 
     /// DSTAR-4: one station, every field in words.
-    fn draw_detail(self, app: &mut App, lcd: &mut impl Panel, live: &LiveAll, l: Option<&DstarLive>) {
+    fn draw_detail(self, app: &mut App, lcd: &mut impl Panel, live: &LiveAll, l: Option<&DstarLive>, fix: Option<Pos>) {
         let Some((l, s)) = l.and_then(|l| Some((l, l.get(self.cur.sel)?))) else {
             return app.empty(lcd, b"No such station", b"");
         };
@@ -222,35 +225,65 @@ impl Dstar {
                 lcd.fill(0, 69, 240, 1, LINE);
             });
         }
-        // the rows: label, value, colour (TEXT unless said)
-        let names: [&[u8]; 7] = [b"To", b"Repeater", b"Out by", b"Flags", b"Message", b"Count", b"Header"];
-        let mut rows: [(Buf<64>, u16); 7] = Default::default();
-        match s.ur.trim_ascii() {
-            b"CQCQCQ" => rows[0].0.set(b"all (CQCQCQ)"),
-            _ => rows[0].0.set(to_text(&s)),
-        }
-        for (k, r) in [(1, &s.rpt1), (2, &s.rpt2)] {
-            rows[k].0.set(repeater(r).unwrap_or(b"none (direct)"));
-        }
-        flags_text(s.flags[0], &mut rows[3].0);
-        if s.flags[0] & FLAG_EMERGENCY != 0 {
-            rows[3].1 = RED;
-        }
-        rows[4].0.set(if s.has_msg { s.msg.trim_ascii() } else { b"none" });
-        let _ = uwrite!(rows[5].0, "{} {}", s.count, if s.count == 1 { "transmission" } else { "transmissions" });
-        match s.wrong {
-            NO_START => rows[6].0.set(b"joined part-way"),
-            0 => rows[6].0.set(b"no bits corrected"),
-            1 => rows[6].0.set(b"1 bit corrected"),
-            k => {
-                let _ = uwrite!(rows[6].0, "{} bits corrected", k);
-            }
-        }
-        let mut y = 70;
-        for (k, (v, c)) in rows.iter().enumerate() {
-            y = app.kv(lcd, k, y, 0, &w::KV_DETAIL, names[k], v.as_bytes(), if *c == 0 { TEXT } else { *c }, false);
+        // the rows, one value built at a time (DSTAR-6: the position's two only with one heard)
+        let mut v = Buf::<64>::new();
+        let (mut y, mut row) = (70, 0);
+        for (k, name) in ROWS.iter().enumerate() {
+            let Some(c) = row_value(app, &s, fix, k, &mut v) else { continue };
+            y = app.kv(lcd, row, y, 0, &w::KV_DETAIL, name, v.as_bytes(), c, false);
+            row += 1;
         }
     }
+}
+
+/// The station page's rows (DSTAR-4, DSTAR-6).
+pub(crate) const ROWS: [&[u8]; 9] = [b"To", b"Repeater", b"Out by", b"Flags", b"Message", b"Position", b"Distance", b"Count", b"Header"];
+
+/// Row `k` of [`ROWS`] for station `s` into `v`, and its colour; None when the station has none (a position not
+/// heard). `fix`: the radio's own position.
+pub(crate) fn row_value(app: &App, s: &Station, fix: Option<Pos>, k: usize, v: &mut Buf<64>) -> Option<u16> {
+    v.clear();
+    let mut c = TEXT;
+    match k {
+        0 => v.set(if s.ur.trim_ascii() == b"CQCQCQ" { b"all (CQCQCQ)" } else { to_text(s) }),
+        1 => v.set(repeater(&s.rpt1).unwrap_or(b"none (direct)")),
+        2 => v.set(repeater(&s.rpt2).unwrap_or(b"none (direct)")),
+        3 => {
+            flags_text(s.flags[0], v);
+            if s.flags[0] & FLAG_EMERGENCY != 0 {
+                c = RED;
+            }
+        }
+        4 => v.set(if s.has_msg { s.msg.trim_ascii() } else { b"none" }),
+        // DSTAR-6: as an APRS station's page (C4): its Position in 0 6 3's format; the distance, the compass point
+        // and the bearing from here, or that there is no fix to measure from
+        5 => {
+            let mut pb = Buf::<32>::new();
+            pos_text(s.pos()?, app.set.coord_fmt, &mut pb);
+            v.set(pb.as_bytes());
+        }
+        6 => match (s.pos()?, fix) {
+            (p, Some(f)) => {
+                let (m, deg) = dist_bearing(f, p);
+                let mut d = Buf::<12>::new();
+                dist_text(m, app.set.units, &mut d);
+                let _ = uwrite!(v, "{} \u{b7} {} {}\u{b0}", Txt(d.as_bytes()), compass_name(deg), deg);
+            }
+            (_, None) => v.set(b"No GPS fix here"),
+        },
+        7 => {
+            let _ = uwrite!(v, "{} {}", s.count, if s.count == 1 { "transmission" } else { "transmissions" });
+        }
+        _ => match s.wrong {
+            NO_START => v.set(b"joined part-way"),
+            0 => v.set(b"no bits corrected"),
+            1 => v.set(b"1 bit corrected"),
+            n => {
+                let _ = uwrite!(v, "{} bits corrected", n);
+            }
+        },
+    }
+    Some(c)
 }
 
 impl View for Dstar {
@@ -299,7 +332,7 @@ impl View for Dstar {
         if me != self && app.screen == Screen::Dstar(self) {
             app.screen = Screen::Dstar(me);
         }
-        me.draw(app, lcd, cx.live, l);
+        me.draw(app, lcd, cx.live, l, cx.store.data().fix().map(|f| f.pos));
     }
 
     fn hints(self, _: &App) -> Hints {

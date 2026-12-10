@@ -20,25 +20,44 @@ fn golay(word: u32) -> (u32, u32) {
     ((word >> 11) ^ fix, fix.count_ones())
 }
 
-/// One frame's 49 parameter bits (mbelib's `ambe_d`: bit i is `ambe_d[i]`) and the data bits corrected in C0 and
-/// in all.
-pub fn decode(frame: &[u8; 9]) -> (u64, u32, u32) {
+/// The frame's four words, and for C0 and C1 each: the 12 data bits corrected, how many of them were wrong, and
+/// how many of the word's 23 bits differ from the codeword of those data bits (the parity bits counted too).
+fn words(frame: &[u8; 9]) -> ([u32; 4], [(u32, u32, u32); 2]) {
     // ambe_fr as four words, bit x of word w is ambe_fr[w][x]
     let mut fr = [0u32; 4];
     for k in 0..72 {
         let bit = (frame[k / 8] >> (k % 8)) as u32 & 1;
         fr[DW[k] as usize] |= bit << DX[k];
     }
+    let full = |word: u32| {
+        let (data, wrong) = golay(word);
+        (data, wrong, wrong + (parity(data) ^ (word & 0x7ff)).count_ones())
+    };
     // C0: bits 1 to 23 are the Golay(23,12) word
-    let (u0, c0) = golay(fr[0] >> 1 & 0x7f_ffff);
+    let c0 = full(fr[0] >> 1 & 0x7f_ffff);
     // C1 is scrambled by a linear congruential sequence seeded from C0's data: its top bits, C1's bit 22 first
-    let mut pr = 16 * u0;
+    let mut pr = 16 * c0.0;
     let mut mask = 0;
     for x in (0..23).rev() {
         pr = (173 * pr + 13849) & 0xffff;
         mask |= (pr >> 15) << x;
     }
-    let (u1, c1) = golay((fr[1] ^ mask) & 0x7f_ffff);
+    (fr, [c0, full((fr[1] ^ mask) & 0x7f_ffff)])
+}
+
+/// How far the frame's two Golay words are from the codewords they decode to, in bits, the parity bits counted
+/// too (mbelib counts only the data bits, [`decode`]): 0 to 6. A frame received well is 0 or 1 away. Noise is 5 or
+/// 6 away nineteen times in twenty and 2 or less three times in ten thousand: any 23 bits are within 3 of a
+/// codeword, and seven words in eight are exactly 3 away.
+pub fn distance(frame: &[u8; 9]) -> u32 {
+    let (_, [c0, c1]) = words(frame);
+    c0.2 + c1.2
+}
+
+/// One frame's 49 parameter bits (mbelib's `ambe_d`: bit i is `ambe_d[i]`) and the data bits corrected in C0 and
+/// in all.
+pub fn decode(frame: &[u8; 9]) -> (u64, u32, u32) {
+    let (fr, [(u0, c0, _), (u1, c1, _)]) = words(frame);
     // ambe_d: C0's data, C1's data, C2 and C3, each most significant bit first
     let mut d = 0u64;
     let mut n = 0;
@@ -94,5 +113,34 @@ mod tests {
         // D-STAR's silence frame: no bit corrected
         let (_, c0, all) = decode(&[0x9e, 0x8d, 0x32, 0x88, 0x26, 0x1a, 0x3f, 0x61, 0xe8]);
         assert_eq!((c0, all), (0, 0));
+    }
+
+    #[test]
+    fn distance_tells_noise() {
+        // the silence frame is on its codewords; each wrong bit in a Golay word is one further, data or parity
+        let silence = [0x9e, 0x8d, 0x32, 0x88, 0x26, 0x1a, 0x3f, 0x61, 0xe8];
+        assert_eq!(distance(&silence), 0);
+        for k in 0..72 {
+            let mut f = silence;
+            f[k / 8] ^= 1 << (k % 8);
+            // (C0's 24th bit is not checked, nor are C2 and C3)
+            let protected = DW[k] == 1 || DW[k] == 0 && DX[k] != 0;
+            assert_eq!(distance(&f), protected as u32, "bit {k}");
+        }
+        // any bits: 3 away from a codeword in each word nearly always
+        let (mut x, mut far, mut near) = (0x2545_f491u32, 0, 0);
+        for _ in 0..20_000 {
+            let f: [u8; 9] = core::array::from_fn(|_| {
+                x ^= x << 13;
+                x ^= x >> 17;
+                x ^= x << 5;
+                (x >> 11) as u8
+            });
+            let d = distance(&f);
+            assert!(d <= 6);
+            far += (d >= 5) as u32;
+            near += (d <= 2) as u32;
+        }
+        assert!(far > 18_600 && near < 20, "{far} far, {near} near");
     }
 }

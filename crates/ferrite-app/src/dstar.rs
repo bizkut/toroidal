@@ -9,6 +9,8 @@
 //! through a transmission says no `End`: the app ends it itself whenever the decoder isn't wanted
 //! ([`App::dstar_idle`]), so a stale "receiving" never shows.
 
+use crate::data::Pos;
+use crate::dstar_gps::Lines;
 use crate::App;
 use core::cell::RefCell;
 use ferrite_core::dstar::udstar::Header;
@@ -43,7 +45,12 @@ pub struct Station {
     pub wrong: u16,
     /// Its transmissions heard.
     pub count: u16,
+    /// DSTAR-6: its newest position ([`NO_POS`]: none heard; [`Station::pos`]).
+    pos: Pos,
 }
+
+/// [`Station::pos`]'s none: off the globe.
+const NO_POS: Pos = Pos { lat: i32::MIN, lon: i32::MIN };
 
 impl Station {
     const EMPTY: Station = Station {
@@ -58,7 +65,13 @@ impl Station {
         at_s: 0,
         wrong: NO_START,
         count: 0,
+        pos: NO_POS,
     };
+
+    /// DSTAR-6: its newest position, if one was heard.
+    pub fn pos(&self) -> Option<Pos> {
+        Some(self.pos).filter(|&p| p != NO_POS)
+    }
 
     /// The header's fields, made safe to draw.
     fn set_header(&mut self, h: &Header) {
@@ -97,10 +110,16 @@ struct Log {
     /// A message heard in a transmission whose header isn't known yet: it goes to the station its header copy
     /// names.
     pending: Option<[u8; MESSAGE]>,
+    /// DSTAR-6: the data line being received.
+    lines: Lines,
     version: u32,
 }
 
 impl Log {
+    const fn new(version: u32) -> Log {
+        Log { st: [Station::EMPTY; KEEP], n: 0, rx: Rx::Idle, pending: None, lines: Lines::new(), version }
+    }
+
     /// The station `my` at the front of the list: moved there if listed, else new (the oldest dropped when full).
     fn front(&mut self, my: &[u8; 8]) -> &mut Station {
         let n = self.n as usize;
@@ -116,7 +135,29 @@ impl Log {
         &mut self.st[0]
     }
 
+    /// DSTAR-6: data bytes beside the voice: a position found goes to the station being received (with no header
+    /// yet, to the station a D-PRS line names when it is listed; else nowhere).
+    fn data(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            let Some(f) = self.lines.feed(b) else { continue };
+            let n = self.n as usize;
+            let at = match self.rx {
+                Rx::Station if n > 0 => Some(0),
+                Rx::NoHeader if f.call != [b' '; 8] => self.st[..n].iter().position(|s| s.my == f.call),
+                _ => None,
+            };
+            if let Some(i) = at {
+                self.st[i].pos = f.pos.on_globe();
+                self.version = self.version.wrapping_add(1);
+            }
+        }
+    }
+
     fn heard(&mut self, h: &Heard, now_s: u32) {
+        if let Heard::Data { n, bytes } = h {
+            // most bytes change nothing shown: the version moves only with a position
+            return self.data(&bytes[..(*n as usize).min(bytes.len())]);
+        }
         self.version = self.version.wrapping_add(1);
         match *h {
             Heard::Header { header, wrong, again } => {
@@ -139,8 +180,14 @@ impl Log {
                     (s.msg, s.has_msg) = (m, true);
                 }
                 self.rx = Rx::Station;
+                if !again {
+                    self.lines.reset(); // DSTAR-6: the data starts with the transmission
+                }
             }
-            Heard::Sync => (self.rx, self.pending) = (Rx::NoHeader, None),
+            Heard::Sync => {
+                (self.rx, self.pending) = (Rx::NoHeader, None);
+                self.lines.reset();
+            }
             Heard::Message(m) => match self.rx {
                 Rx::Station if self.n > 0 => {
                     let s = &mut self.st[0];
@@ -154,11 +201,13 @@ impl Log {
                     self.st[0].at_s = now_s;
                 }
                 (self.rx, self.pending) = (Rx::Idle, None);
+                self.lines.reset();
             }
             // DSTAR-5: the station played stays as it is in the list
             Heard::Play { frames } => (self.rx, self.pending) = (Rx::Playing(frames), None),
             // DSTAR-5: the voice frames are the tape's (`ferrite_core::dstartape`), not the list's
             Heard::Voice { .. } => {}
+            Heard::Data { .. } => {} // above
             Heard::Played => {
                 if matches!(self.rx, Rx::Playing(_)) {
                     self.rx = Rx::Idle;
@@ -168,7 +217,8 @@ impl Log {
     }
 }
 
-/// The stations heard since power-on (DSTAR-4), and the transmission being received: about 600 bytes of RAM.
+/// The stations heard since power-on (DSTAR-4) with their positions (DSTAR-6), the transmission being received and
+/// its data line: 720 bytes of RAM on the PC (`dstar_6_ram`).
 pub struct DstarLive {
     log: RefCell<Log>,
 }
@@ -181,7 +231,7 @@ impl Default for DstarLive {
 
 impl DstarLive {
     pub const fn new() -> Self {
-        DstarLive { log: RefCell::new(Log { st: [Station::EMPTY; KEEP], n: 0, rx: Rx::Idle, pending: None, version: 0 }) }
+        DstarLive { log: RefCell::new(Log::new(0)) }
     }
 
     /// A decoder's event, heard at `now_s` (DSTAR-3, DSTAR-4).
@@ -196,6 +246,7 @@ impl DstarLive {
         let mut l = self.log.borrow_mut();
         if l.rx != Rx::Idle || l.pending.is_some() {
             (l.rx, l.pending) = (Rx::Idle, None);
+            l.lines.reset();
             l.version = l.version.wrapping_add(1);
         }
     }
@@ -227,7 +278,7 @@ impl DstarLive {
     pub fn clear(&self) {
         let mut l = self.log.borrow_mut();
         let version = l.version.wrapping_add(1);
-        *l = Log { st: [Station::EMPTY; KEEP], n: 0, rx: Rx::Idle, pending: None, version };
+        *l = Log::new(version);
     }
 }
 
@@ -286,6 +337,10 @@ pub mod sample {
         (45, hd(FLAG_REPEATER, b"VE7XXR G", b"VE7XXR B", b"VE7XXQ  ", b"VA7XYZ  ", b"FERR"), Some(0), None),
     ];
 
+    /// DSTAR-6: the D-PRS packet one sample station sends beside its voice (a car 8 km from the sample's own
+    /// position): its line is made with its CRC as it is fed.
+    const DPRS: (&[u8; 8], &[u8]) = (b"VA7QZX  ", b"VA7QZX-7>API705,DSTAR*:!4527.00N/07536.00W>Ferrite sample\r");
+
     /// The sample traffic, heard as if `now_s` was just after the last; the stations listed.
     pub fn feed(live: &DstarLive, now_s: u32) -> u16 {
         for &(ago, header, wrong, msg) in &TRAFFIC {
@@ -297,12 +352,30 @@ pub mod sample {
             if let Some(m) = msg {
                 live.heard(&Heard::Message(*m), at);
             }
+            if header.my == *DPRS.0 {
+                let mut line = [0u8; 80];
+                let crc = ferrite_core::dstar::udstar::header::crc(DPRS.1);
+                let mut n = 0;
+                for &b in b"$$CRC".iter().chain(&hex4(crc)).chain(b",").chain(DPRS.1) {
+                    (line[n], n) = (b, n + 1);
+                }
+                for chunk in line[..n].chunks(ferrite_core::dstar::DATA) {
+                    let mut bytes = [0u8; ferrite_core::dstar::DATA];
+                    bytes[..chunk.len()].copy_from_slice(chunk);
+                    live.heard(&Heard::Data { n: chunk.len() as u8, bytes }, at);
+                }
+            }
             if wrong.is_none() {
                 live.heard(&Heard::Header { header, wrong: 0, again: true }, at);
             }
             live.heard(&Heard::End(End::Normal), at);
         }
         live.len()
+    }
+
+    /// Four upper-case hex digits.
+    fn hex4(v: u16) -> [u8; 4] {
+        core::array::from_fn(|i| b"0123456789ABCDEF"[(v >> (12 - 4 * i) & 15) as usize])
     }
 }
 

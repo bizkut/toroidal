@@ -47,6 +47,7 @@ pub mod sat;
 pub mod sstv;
 pub mod acars;
 pub mod dstar;
+pub mod dstar_gps;
 pub mod screens;
 pub mod slotctl;
 pub mod settings;
