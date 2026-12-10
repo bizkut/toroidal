@@ -5,6 +5,7 @@ pub mod acars;
 pub mod aprs;
 pub mod decode;
 pub mod dstar;
+pub mod sonde;
 pub mod dsp;
 pub mod gps;
 pub mod input;

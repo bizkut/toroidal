@@ -105,6 +105,9 @@ pub static ACARS_RX: Channel<M, AcarsFrame, 2> = Channel::new();
 /// DSTAR-3: what the D-STAR decoder heard, to the UI task: four deep (180 B; a transmission gives its header, its
 /// message, the header's copy and its end, 20 ms apart at the closest).
 pub static DSTAR_RX: Channel<M, ferrite_core::dstar::Heard, 4> = Channel::new();
+/// SONDE-3: what the sonde receiver heard, to the UI task: two deep (128 B; an RS41 gives a report a second, and
+/// its type once; a DFM a report a second).
+pub static SONDE_RX: Channel<M, ferrite_core::sonde::Heard, 2> = Channel::new();
 /// DSTAR-5: DAC1 while a D-STAR transmission's voice plays, for the Radio task: [`VOICE_IDLE`], [`VOICE_HELD`] (the
 /// DSP task has DAC1, at mid-scale: no beep may take it; the speaker as without) or [`VOICE_ON`] (the voice plays:
 /// the chip's audio muted, the speaker on).
@@ -388,6 +391,7 @@ fn feed(slot: &mut Decoder, x: &[i16], level: u16, heard: &mut bool, since_cap: 
         Found::SstvStart(_) | Found::SstvLine(..) | Found::SstvEnd(_) => sstv_found(f),
         Found::Acars(b) => acars_found(b),
         Found::Dstar(h) => dstar_found(h),
+        Found::Sonde(h) => sonde_found(h),
     });
     let at = since_cap.map(|s| s * 1_000 / ferrite_core::decoders::RATE_HZ);
     if let Some(s) = since_cap {
@@ -450,6 +454,14 @@ fn dstar_found(h: ferrite_core::dstar::Heard) {
     crate::chan::TERM_WAKE.signal(()); // the UI task takes it now, not at its next timed pass
 }
 
+#[inline(never)]
+fn sonde_found(h: &ferrite_core::sonde::Heard) {
+    if SONDE_RX.try_send(*h).is_err() {
+        DROPPED.fetch_add(1, Relaxed);
+    }
+    crate::chan::TERM_WAKE.signal(()); // the UI task takes it now, not at its next timed pass
+}
+
 /// DSTAR-5, DSTAR-6: the receiver's voice frames to the UI task, for the tape, a chunk at a time while its queue has
 /// room for them beside a transmission's news (two of its four places stay free for that); the rest wait in the
 /// slot. The data bytes sent beside the voice go the same way when no voice waits.
@@ -500,7 +512,7 @@ pub async fn task() {
     // What each side asks for, and what runs (DEC-18).
     let (mut aprs, mut running) = (DecoderKind::Off, DecoderKind::Off);
     // SSTV-1, ACARS-11, DSTAR-3: the SSTV, ACARS or D-STAR screen has the slot while it's open
-    let (mut sstv, mut acars, mut dstar) = (false, false, false);
+    let (mut sstv, mut acars, mut dstar, mut sonde) = (false, false, false, false);
     // LINK-13.4: receive audio for the PC, coded from the same samples the decoder gets (the `AUDIO` mode: 0 none, 1
     // µ-law, 2 or 3 the bench's raw stream, LINK-13.9). LINK-13.8: the listening stream's gain is its own, ahead of its
     // coder only (the decoders take the samples as they are).
@@ -529,11 +541,14 @@ pub async fn task() {
         match select4(DSP.receive(), audio::ADC_HALF.wait(), select(AFSK_TX.wait(), SSTV_TX.wait()), test).await {
             Either4::First(DspCmd::DstarPlay { from, frames }) => voice = Some((from, frames)),
             Either4::First(DspCmd::SstvForce(vis)) => slot.sstv_force(vis, sstv_found),
-            Either4::First(cmd @ (DspCmd::Decoder(_) | DspCmd::Audio(_) | DspCmd::Meter(_) | DspCmd::Squelch(_) | DspCmd::Sstv(_) | DspCmd::Acars(_) | DspCmd::Dstar(_))) => {
+            Either4::First(
+                cmd @ (DspCmd::Decoder(_) | DspCmd::Audio(_) | DspCmd::Meter(_) | DspCmd::Squelch(_) | DspCmd::Sstv(_) | DspCmd::Acars(_) | DspCmd::Dstar(_) | DspCmd::Sonde(_)),
+            ) => {
                 match cmd {
                     DspCmd::Sstv(on) => sstv = on,
                     DspCmd::Acars(on) => acars = on,
                     DspCmd::Dstar(on) => dstar = on,
+                    DspCmd::Sonde(on) => sonde = on,
                     DspCmd::Decoder(k) => aprs = k,
                     DspCmd::Audio(mode) => {
                         if mode != listen {
@@ -565,7 +580,13 @@ pub async fn task() {
                 // (`running` says Off meanwhile, so the decoder wanted is made again when SSTV lets go)
                 // (`Decoder::set`: never built here, or this poll's frame holds a whole decoder)
                 // ACARS-11, DSTAR-3: likewise ACARS's and D-STAR's (no two of the three screens are open together)
-                let claim = if sstv { Claim::Sstv } else if acars { Claim::Acars } else if dstar { Claim::Dstar } else { Claim::None };
+                let claim = match (sstv, acars, dstar, sonde) {
+                    (true, ..) => Claim::Sstv,
+                    (_, true, ..) => Claim::Acars,
+                    (_, _, true, _) => Claim::Dstar,
+                    (_, _, _, true) => Claim::Sonde, // SONDE-3
+                    _ => Claim::None,
+                };
                 if claim != slot.claim() {
                     slot.set(claim, DecoderKind::Off);
                     running = DecoderKind::Off;

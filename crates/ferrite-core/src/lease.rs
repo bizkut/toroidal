@@ -26,9 +26,25 @@ pub enum Held {
     Acars,
     /// D-STAR (DSTAR-2).
     Dstar,
+    /// Radiosondes (SONDE-2).
+    Sonde,
+    /// The CW keyer (CW-2): a carrier it keyed is dropped with it.
+    Cw,
 }
 
-const HELD: [Held; 9] = [Held::Scope, Held::Counter, Held::Broadcast, Held::Hf, Held::Crossband, Held::ToneSearch, Held::Sat, Held::Acars, Held::Dstar];
+const HELD: [Held; 11] = [
+    Held::Scope,
+    Held::Counter,
+    Held::Broadcast,
+    Held::Hf,
+    Held::Crossband,
+    Held::ToneSearch,
+    Held::Sat,
+    Held::Acars,
+    Held::Dstar,
+    Held::Sonde,
+    Held::Cw,
+];
 
 impl Held {
     /// The command that stops it, as the UI would send it.
@@ -43,6 +59,8 @@ impl Held {
             Held::Sat => RadioCmd::SatRx(0),
             Held::Acars => RadioCmd::AcarsRx(0),
             Held::Dstar => RadioCmd::DstarRx(0),
+            Held::Sonde => RadioCmd::SondeRx(0),
+            Held::Cw => RadioCmd::Keyer { wpm: 0, flags: 0, pitch: 0 },
         }
     }
 }
@@ -97,6 +115,10 @@ impl Lease {
             RadioCmd::AcarsRx(_) => self.start(Held::Acars, now),
             RadioCmd::DstarRx(0) => self.stop(Held::Dstar),
             RadioCmd::DstarRx(_) => self.start(Held::Dstar, now),
+            RadioCmd::SondeRx(0) => self.stop(Held::Sonde),
+            RadioCmd::SondeRx(_) => self.start(Held::Sonde, now),
+            RadioCmd::Keyer { wpm: 0, .. } => self.stop(Held::Cw),
+            RadioCmd::Keyer { .. } => self.start(Held::Cw, now),
             // The input task's, not the UI's: no sign the UI is running.
             RadioCmd::Accessory(_) => {}
             _ => self.renew(now),

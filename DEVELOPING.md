@@ -43,6 +43,21 @@ The terminal (manual chapter 37) runs in the simulator too:
 - `cargo simw -- --term-tcp 7300`, then `stty raw -echo; nc 127.0.0.1 7300; stty sane`.
 - `cargo run -p ferrite-sim -- --term-headless 60`: no window, for scripts.
 
+## Hamlib programs (rigctld)
+
+`tools/rigctld.py` lets WSJT-X, fldigi, gpredict and `rigctl` control the radio over the cable or Bluetooth, with no firmware change: it speaks Hamlib's rigctld protocol on 127.0.0.1:4532 and the link protocol (`SLOT`, `KEY`, `STATE`) to the radio. In the program choose rig "Hamlib NET rigctl" (model 2), server `127.0.0.1:4532`, PTT method CAT.
+
+```sh
+python3 tools/rigctld.py PORT              # the cable, ble:NAME, tcp:127.0.0.1:7300 (the simulator) or a radio's name
+python3 tools/rigctld.py PORT --no-ptt     # control only, never transmit
+rigctl -m 2 -r 127.0.0.1:4532 f            # a quick check
+```
+
+- Frequency and mode go to the active slot and retune it: a slot on a memory channel moves to its VFO (the channel itself is untouched). FM, FMN, AM, AMN and WFM; USB, LSB and CW are HF mode's and refused. Refused frequencies are errors, never clamped.
+- PTT keys the active slot with every check a PTT press has. The bridge unkeys when the program that keyed disconnects, after 180 s without a command from it (`--idle-unkey`), and when it exits; without its 0.5 s keepalives the radio unkeys after 2 s. A receive-only build or `--no-ptt` refuses PTT.
+- On the cable the radio is silent while it transmits (TX-43): reads come from the state before the key-up and sets other than PTT off are refused as busy until the unkey.
+- It listens on the loopback only unless `--lan` is given: whoever can connect can transmit. `--help` has the command table and error codes; the tests (`python3 -m unittest discover -s tools/tests -p test_rigctld.py`) run against a fake radio.
+
 ## Build for the radio
 
 ```sh

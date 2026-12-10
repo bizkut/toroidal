@@ -258,8 +258,10 @@ fn shrink(mut steps: Vec<Step>, want: &str) -> Vec<Step> {
 /// row (y 300-319) stale at step 159; it shows only with the sampled check, so it does not shrink (replay it with
 /// `FERRITE_MONKEY_SEED=3002`). All three seen once the talk permit's editor joined the jump list; 1's and 2001's
 /// steps fail on 0.9.9 without it too (upstream), 3002 hasn't been reproduced without it. 1001:
-/// `found_station_hint_rows_after_two_toasts`, seen once the D-STAR screen joined the jump list (upstream).
-const FOUND: &[u64] = &[1, 1001, 2001, 3002];
+/// `found_station_hint_rows_after_two_toasts`, seen once the D-STAR screen joined the jump list (upstream). 1002 and
+/// 3: `found_acars_star_repaint`, `found_station_hint_rows_after_left_up`, seen once the Radiosondes screen joined
+/// the jump list (upstream: both fail on the commit before it).
+const FOUND: &[u64] = &[1, 3, 1001, 1002, 2001, 3002];
 
 fn monkey(first: u64, count: u64) {
     let only: Option<u64> = std::env::var("FERRITE_MONKEY_SEED").ok().map(|s| s.parse().expect("a seed number"));
@@ -452,4 +454,24 @@ fn dstar_ages_move_on_their_own_minute() {
     let j = jump_names().position(|n| n.ends_with("D-STAR")).expect("D-STAR in the jump list");
     let steps: Vec<Step> = std::iter::once(Jump(j)).chain((0..30).map(|_| Wait(4000))).collect();
     found(&steps);
+}
+
+/// Seed 1002 once the Radiosondes screen joined the jump list: * on ACARS leaves the scroll cue's column (x 236-238)
+/// unlike a fresh repaint (DISP-31). Upstream: the same steps fail on the commit before the Radiosondes screen.
+#[test]
+#[ignore = "upstream repaint bug, not fixed yet"]
+fn found_acars_star_repaint() {
+    let j = jump_names().position(|n| n.ends_with("ACARS")).expect("B26 ACARS");
+    found(&[Jump(j), Wait(300), Tap(Key::Star)]);
+}
+
+/// Seed 3 once the Radiosondes screen joined the jump list: on an APRS station after a power cycle, the knob, ◀ and
+/// ▲ leave the hint bar's top 8 rows (y 300-307) unlike a fresh repaint (DISP-31), as seed 1001. Upstream: the same
+/// steps fail on the commit before the Radiosondes screen.
+#[test]
+#[ignore = "upstream repaint bug, not fixed yet"]
+fn found_station_hint_rows_after_left_up() {
+    use ferrite_sim::simcore::Event::PowerSwitch;
+    let j = jump_names().position(|n| n.starts_with("C4 ")).expect("C4 APRS station");
+    found(&[Event(PowerSwitch), Hold(Key::Digit(5)), Tap(Key::Exit), Event(PowerSwitch), Jump(j), Wait(300), Knob(-3), Knob(-3), Tap(Key::Left), Tap(Key::Up)]);
 }

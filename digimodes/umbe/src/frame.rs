@@ -12,11 +12,11 @@
 //! bits), the last two unprotected. mbelib corrects only the 12 data bits of each Golay word and counts those
 //! corrections; errors in the parity bits are neither fixed nor counted, and C0's 24th bit is not checked.
 
-use crate::tables::per_frame::{golay_parity as parity, DW, DX, GOLAY_FIX};
+use crate::tables::per_frame::{golay_fix, golay_parity as parity, DW, DX};
 
 /// Golay(23,12) as mbelib decodes it: the 12 data bits corrected, and how many of them were wrong.
 fn golay(word: u32) -> (u32, u32) {
-    let fix = GOLAY_FIX[(parity(word >> 11) ^ (word & 0x7ff)) as usize] as u32;
+    let fix = golay_fix(parity(word >> 11) ^ (word & 0x7ff));
     ((word >> 11) ^ fix, fix.count_ones())
 }
 

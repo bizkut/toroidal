@@ -237,6 +237,8 @@ impl Radio {
                 self.path.safe(now_ms() as u32, &mut s);
                 self.run(&s).await;
                 speaker(false);
+                #[cfg(not(feature = "bench"))]
+                self.keyer_shutdown(); // CW-2: the sidetone's DAC and amp too
                 log(b"shutdown: chips off at ms ", now_ms() as u32);
             }
             RadioCmd::Counter(on) => self.counter(on).await,
@@ -304,7 +306,26 @@ impl Radio {
                     }
                 }
             }
-            RadioCmd::ScopeListen { freq, mode } => self.scope_listen(freq, mode).await,
+            RadioCmd::ScopeListen { freq, mode } => {
+                if let Some(sc) = self.scope.as_mut() {
+                    sc.trig.stop(); // SCOPE-10: the user's listen (or BACK) ends a triggered one's hold
+                }
+                self.scope_listen(freq, mode).await
+            }
+            // SCOPE-10: at once on a sweep running (home's strip has no trigger)
+            RadioCmd::ScopeTrigger { line, act, mode } => {
+                self.scope_trig = (line, act, mode);
+                if let Some(sc) = self.scope.as_mut().filter(|sc| sc.home.is_none()) {
+                    sc.trig.set(line, act);
+                }
+            }
+            // DIAG-3: the extra reads while the page is open; closed, its report goes
+            RadioCmd::RxDiag(on) => {
+                self.diag = on.then_some((Default::default(), (now_ms() as u32).wrapping_sub(ferrite_core::rxdiag::READ_MS)));
+                if !on && matches!(self.live.mode, ModeLive::Diag(_)) {
+                    self.live.mode = ModeLive::Off;
+                }
+            }
             // Tone search: its own exclusive mode (TSRCH-3); until Oct 15, 2026 this dropped it.
             RadioCmd::ToneSearch { slot, on } => self.tone_search(slot, on),
             #[cfg(feature = "tx")]
@@ -324,6 +345,12 @@ impl Radio {
             RadioCmd::SatRx(f) => self.sat_rx(f).await,
             RadioCmd::AcarsRx(f) => self.acars_rx(f).await,
             RadioCmd::DstarRx(f) => self.dstar_rx(f).await,
+            RadioCmd::SondeRx(f) => self.sonde_rx(f).await,
+            // CW-2 to CW-6 (`keyer`). CW-7: no keyer in the bench build
+            #[cfg(not(feature = "bench"))]
+            RadioCmd::Keyer { wpm, flags, pitch } => self.keyer(wpm, flags, pitch).await,
+            #[cfg(feature = "bench")]
+            RadioCmd::Keyer { .. } => {}
             RadioCmd::SatUp(f) => self.sat_up(f).await,
             RadioCmd::SatTone { tone, hd, power } => self.sat_tone(tone, hd, power),
             #[cfg(feature = "tx")]

@@ -93,10 +93,35 @@ mod bcast;
 mod hf;
 mod acars;
 mod dstar;
+mod sonde;
 mod sat;
 mod beep;
 mod counter;
 mod scope;
+// CW-7: the CW keyer is in every image but the bench one (`ferrite_core::keyer::BUILT`, false with the bench build's
+// `lean` core). Its awaits are compiled out there, not just never reached: an await behind a false constant still
+// leaves its state in the task's future and its code in the image.
+#[cfg(not(feature = "bench"))]
+mod keyer;
+#[cfg(not(feature = "bench"))]
+use keyer::sidetone_held;
+#[cfg(feature = "bench")]
+const _: () = assert!(!ferrite_core::keyer::BUILT, "the bench build has no keyer");
+#[cfg(feature = "bench")]
+fn sidetone_held() -> bool {
+    false
+}
+#[cfg(feature = "bench")]
+impl Radio {
+    fn cw_dac(&self) -> bool {
+        false
+    }
+
+    #[cfg(feature = "tx")]
+    fn cw_keyed(&self) -> bool {
+        false
+    }
+}
 mod hw;
 #[cfg(feature = "tx")]
 mod tx;
@@ -140,10 +165,12 @@ const XB_TURN_MS: u32 = 50;
 /// The speaker as [`speaker`] last set it: a beep reads it to know whether audio is already playing (SND-13).
 static SPEAKER_ON: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
-/// Speaker amplifier and the shared audio stage (both roles likely, from stock).
+/// Speaker amplifier and the shared audio stage (both roles likely, from stock). The CW keyer's practice sidetone
+/// holds both on while its screen is up (CW-2); [`SPEAKER_ON`] keeps what was asked for.
 #[inline(never)]
 fn speaker(on: bool) {
     SPEAKER_ON.store(on, core::sync::atomic::Ordering::Relaxed);
+    let on = on || sidetone_held();
     pb8(on);
     AMP_EN[1].write(on);
 }
@@ -365,6 +392,11 @@ struct Radio {
     acars: Option<Freq10>,
     /// DSTAR-2: the frequency a chip listens on for the decoder while the D-STAR screen is open.
     dstar: Option<Freq10>,
+    /// SONDE-2: the frequency a chip listens on for the decoder while the Radiosondes screen is open.
+    sonde: Option<Freq10>,
+    /// CW-2: the CW keyer while its screen is up (`keyer`).
+    #[cfg(not(feature = "bench"))]
+    cw: Option<keyer::CwRun>,
     /// HF-31, BCR-18: an SI4732 seek running (HF mode's or FM broadcast's), polled by the tick (MODE-7: no command
     /// waits for it).
     seek: Option<SiSeek>,
@@ -377,6 +409,12 @@ struct Radio {
     /// SCOPE-14: the sweep waits after a key or knob step, so the UI handles it first.
     sweep_hold: SweepHold,
     scope_cfg: (u8, u8, bool),
+    /// SCOPE-10: the trigger's line, action and listen mode from the last ScopeTrigger, and its signals so far
+    /// (wrapping) with the bar of the last, for the screen (`ModeLive::Scope`'s `trig` and `at`).
+    scope_trig: (u8, u8, u8),
+    scope_fired: (u8, u8),
+    /// DIAG-3: the receive diagnostics page is open: what it shows, and when the noise and glitch were last read.
+    diag: Option<(ferrite_core::rxdiag::RxDiag, u32)>,
     /// SAME weather alerts (WX-4, DEC-19): on from the UI, and the BK4829 receiver's state.
     same_on: bool,
     /// DEC-6: the DTMF detector wanted, and each slot's digits.
@@ -460,6 +498,8 @@ struct ScopeRun {
     look: u8,
     since: u8,
     closed: u8,
+    /// SCOPE-10: the trigger line on this sweep (off on home's strip).
+    trig: ferrite_core::scopetrig::Trigger,
 }
 
 /// MODE-5: the strip looks at its slot's own frequency every this many points (8 x 10 ms at the strip's dwell)...
@@ -559,6 +599,10 @@ struct Tx {
     dtmf: (u8, u8),
     digits: [u8; 16],
     dialled: bool,
+    /// CW-6: this key-up is the CW keyer's: the microphone kept off and no talk permit at the key-up, no end tone or
+    /// CW ID at the unkey, the timeout 0 8 1's own (no UI times it).
+    #[cfg(not(feature = "bench"))]
+    keyer: bool,
     /// DTMF-1: the sequence being dialled ([`Radio::dial_step`]).
     dial: Option<Dial>,
     /// Mic gain 1-12 (0 8 3, VOX-15, VOX-15.3): REG_7D, and REG_2C above 9, at each voice key-up.
@@ -914,12 +958,18 @@ pub async fn task() {
         sat: None,
         acars: None,
         dstar: None,
+        sonde: None,
+        #[cfg(not(feature = "bench"))]
+        cw: None,
         seek: None,
         counter: None,
         tsearch: None,
         scope: None,
         sweep_hold: SweepHold::new(),
         scope_cfg: (60, 100, false),
+        scope_trig: (0, 0, 0),
+        scope_fired: (0, 0),
+        diag: None,
         same_on: false,
         dtmf_on: false,
         dtmf: [ferrite_core::dtmfrx::Track::NEW; SLOTS],
@@ -961,6 +1011,8 @@ pub async fn task() {
             dtmf: (100, 30),
             digits: [0; 16],
             dialled: false,
+            #[cfg(not(feature = "bench"))]
+            keyer: false,
             dial: None,
             chip: None,
             vox: (0, 20),
@@ -1020,7 +1072,7 @@ pub async fn task() {
         // SCAN-21: a fast scan step's end ticks on time too (on the 10 ms tick alone a step waited for the next), but
         // only a due time still ahead of the last tick's start, and never within MIN_GAP_MS of its end
         // (`scan::tick_wake`, decision 165: a due time the tick didn't move woke it every 1 ms and hung the radio).
-        let tick_at = (!r.save.asleep() || r.kept() != 0 || r.hf.is_some() || r.sat.is_some() || r.acars.is_some() || r.dstar.is_some() || r.fm.is_some() || r.seek.is_some()).then(|| {
+        let tick_at = (!r.save.asleep() || r.kept() != 0 || r.hf.is_some() || r.sat.is_some() || r.acars.is_some() || r.dstar.is_some() || r.sonde.is_some() || r.fm.is_some() || r.seek.is_some()).then(|| {
             let period = if r.busy() { TICK_MS } else { POLL_MS };
             crate::tasks::dsp::TICK_PERIOD_MS.store(period as u32, core::sync::atomic::Ordering::Relaxed); // APRS-56.4
             ferrite_core::scan::tick_wake(started, ticked, period, r.scan_due(now_ms()))
@@ -1041,6 +1093,17 @@ pub async fn task() {
         }
         // Never wait on a time already past: that wait fires at once, and this task runs above the UI.
         at = at.max(now_ms() + 1);
+        // CW-3: the keyer's poll and its own times. The tick and the rest wake at `other`, held back just past one of
+        // the keyer's edges when that is a few ms off (`keyer`'s CW_GUARD_MS).
+        #[cfg(not(feature = "bench"))]
+        let (other, cw_on) = {
+            let other = r.cw_defer(at);
+            let cw_at = r.cw_due();
+            at = cw_at.map_or(other, |c| other.min(c.max(now_ms() + 1)));
+            (other, cw_at.is_some())
+        };
+        #[cfg(feature = "bench")]
+        let (other, cw_on) = (at, false);
         // The band scope waits its dwell between points (0.1 ms steps), listening or not at the tick.
         let wake = match &r.scope {
             // At least 2 ms between points whatever the dwell: each point is about 1.25 ms of BK4829 writes on a task
@@ -1110,10 +1173,22 @@ pub async fn task() {
                 }
             }
             Either4::Second(()) => {
-                started = now_ms();
-                r.tick().await;
-                ticked = now_ms();
-                did_tick = true;
+                // CW-3: a wake for the keyer alone steps it and nothing else (no tick; no snapshot unless its report
+                // changed)
+                #[cfg(not(feature = "bench"))]
+                let cw = r.cw_step().await;
+                #[cfg(feature = "bench")]
+                let cw = false;
+                if cw_on && now_ms() < other {
+                    if !cw {
+                        continue;
+                    }
+                } else {
+                    started = now_ms();
+                    r.tick().await;
+                    ticked = now_ms();
+                    did_tick = true;
+                }
             }
             #[cfg(not(feature = "bench"))]
             Either4::Third(never) => match never {},

@@ -257,8 +257,11 @@ impl Radio {
         (self.tx.slot, self.tx.dialled) = (slot, false);
         // TONE-21.3: a talk permit for a voice key-up with a PTT held (not VOX or a remote key-up, which hold none),
         // a sequence set and no bench test on DAC1; the sequencer gates the microphone for a person's voice only.
-        let permit = !testing && data.is_none() && ptt_pressed() != 0 && ferrite_core::permit::any(&self.permit);
-        let r = self.tx.seq.key_gated(&req, permit, &mut self.path, now, &mut st);
+        // CW-6: the CW keyer's key-up keeps the microphone off (the tone is its audio) and plays no permit: its tones
+        // are for a voice over, and the paddle let go during them would cut the element.
+        let keyer = self.cw_keyed();
+        let permit = !keyer && !testing && data.is_none() && ptt_pressed() != 0 && ferrite_core::permit::any(&self.permit);
+        let r = self.tx.seq.key_gated(&req, permit || keyer, &mut self.path, now, &mut st);
         if let Err(r) = r {
             self.unkeyed();
             return self.refuse(slot, r);
@@ -362,18 +365,20 @@ impl Radio {
     }
 
     /// The sequencer's settings from what the UI has sent: the keyed slot's end tone and tail, CW ID with a
-    /// callsign (VOX-10); none of the end tone or ID after a dialled sequence (TONE-11).
+    /// callsign (VOX-10); none of the end tone or ID after a dialled sequence (TONE-11) or a CW keyer's over (CW-6:
+    /// the sender sends their own), whose timeout is 0 8 1's own (no UI times it, so no backstop after it).
     pub(super) fn tx_cfg(&self) -> txseq::Cfg {
         let s = self.tx.slot as usize % 4;
         let voice = !self.tx.dialled;
-        txseq::Cfg {
+        let cfg = txseq::Cfg {
             end_tone: voice && self.tx.end[s] != 0,
             cw_id: voice && self.tx.cw != 0 && self.tx.cw_len != 0,
             cw_each: self.tx.cw == 2,
             tail: self.tx.tail[s],
             timeout_s: self.tx.timeout_s + TX_BACKSTOP_S,
             ..TX_CFG
-        }
+        };
+        if self.cw_keyed() { ferrite_core::keyer::over_cfg(cfg, self.tx.timeout_s) } else { cfg }
     }
 
     /// TONE-5: the tail at unkey, still keyed, for stock's 400 ms: the 55 Hz tone with no sub-tone, the phase
@@ -529,6 +534,10 @@ impl Radio {
         self.sq_key = [None; 2]; // SQL-18.6: receive after the unkey starts closed, not as before the key-up
         self.tx.chip = None;
         self.tx.dial = None;
+        #[cfg(not(feature = "bench"))]
+        {
+            self.tx.keyer = false; // CW-6: the keyer sees its transmission gone (`Radio::cw_step`)
+        }
         self.live.tx.keyed = false;
         // SND-12.7: the speaker mic's route back to stock's (PE1 follows the detect).
         crate::board::ACC_ROUTE.write(acc_plugged());

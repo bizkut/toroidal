@@ -437,6 +437,7 @@ dependencies = [
  "udstar",
  "umbe",
  "upocsag",
+ "usonde",
  "usstv",
 ]
 
@@ -1432,6 +1433,14 @@ dependencies = [
 [[package]]
 name = "uradio-bus"
 version = "0.1.0"
+
+[[package]]
+name = "usonde"
+version = "0.1.0"
+dependencies = [
+ "ferrite-fuzzkit",
+ "ufx25",
+]
 
 [[package]]
 name = "usstv"

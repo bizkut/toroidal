@@ -1,7 +1,7 @@
 //! The tables read once a frame, or once per harmonic as its oscillators are set up: never in a per-sample loop, so
 //! the firmware may keep them in slow flash. mbelib's AMBE 3600x2400 tables (D-STAR's vocoder), values mbelib
 //! computes from them that depend only on a small index (computed once here), DSD's de-interleave, the Golay
-//! decoder's syndrome table, and the starting model.
+//! decoder (worked out, not a table: [`golay_fix`]), and the starting model.
 //!
 //! Ported from mbelib 1.3 (`ambe3600x2400_const.h`, `ecc_const.h`, and expressions in `ambe3600x2400.c` and
 //! `mbelib.c`), Copyright (C) 2010 mbelib Author, under the ISC licence in `LICENSE-mbelib.txt`, and from DSD
@@ -62,8 +62,26 @@ pub static DG: [f32; 64] = [
     4.650635, 4.760785, 4.851074, 4.972361, 5.071777, 5.226203, 5.352783, 5.352783,
 ];
 
-/// The PRBA vector's elements 2 to 4, by b3.
-pub static PRBA24: [[f32; 3]; 512] = [
+/// The PRBA vector's elements 2 to 4, by b3, as i8 sixteenths: every value is an exact multiple of 1/16
+/// (mbelib's literals in `PRBA24_F32` run from -21/16 to 28/16, checked in `tests`), so flash holds a byte each
+/// and reading divides by 16, exact in f32: the values used are bit-identical to the f32 literals.
+pub static PRBA24: [[i8; 3]; 512] = {
+    let mut t = [[0i8; 3]; 512];
+    let mut i = 0;
+    while i < 512 {
+        let mut j = 0;
+        while j < 3 {
+            t[i][j] = (PRBA24_F32[i][j] * 16.0) as i8;
+            j += 1;
+        }
+        i += 1;
+    }
+    t
+};
+
+/// mbelib's literals for [`PRBA24`], kept to narrow from (and audited in `tests`); a `const`, so only the i8
+/// static reaches flash.
+const PRBA24_F32: [[f32; 3]; 512] = [
     [-1.25, -0.3125, -0.625], [-0.75, -0.4375, -0.4375], [-0.4375, -0.375, -0.3125], [-0.4375, -0.625, -0.5],
     [-1.0, -0.1875, -0.1875], [-0.625, -0.625, -0.125], [-0.5, -0.1875, -0.1875], [-0.375, -0.4375, -0.1875],
     [-1.0625, -0.75, -0.125], [-0.625, -0.3125, -0.0625], [-0.5, -1.0, -0.0625], [-0.375, -0.3125, -0.0625],
@@ -511,30 +529,54 @@ pub const fn golay_parity(data: u32) -> u32 {
     p
 }
 
-/// For each syndrome, the data bits to flip (mbelib's `golayMatrix`): the code is perfect, so every syndrome is one
-/// error pattern of at most three bits. Built here from the generator; it is the same 2048 entries as mbelib's table.
-pub static GOLAY_FIX: [u16; 2048] = {
-    const fn set(t: &mut [u16; 2048], e: u32) {
-        t[(golay_parity(e >> 11) ^ (e & 0x7ff)) as usize] = (e >> 11) as u16;
-    }
-    let mut t = [0u16; 2048]; // syndrome 0: nothing to flip
-    let mut a = 0;
-    while a < 23 {
-        set(&mut t, 1 << a);
-        let mut b = a + 1;
-        while b < 23 {
-            set(&mut t, 1 << a | 1 << b);
-            let mut c = b + 1;
-            while c < 23 {
-                set(&mut t, 1 << a | 1 << b | 1 << c);
-                c += 1;
+/// The data bits to flip for a syndrome (`parity(data) ^ received parity bits`): mbelib's `golayMatrix` (2048
+/// entries, 4 KB) worked out instead of stored. The code is perfect, so every syndrome is exactly one error
+/// pattern of at most three bits, and that pattern splits into its data errors and its parity errors: a parity
+/// error xors its own unit bit into the syndrome, a data error xors its generator column. So, taking the
+/// syndrome with a subset of the 12 data columns removed, at most `3 - (subset size)` bits may remain, and
+/// exactly one subset qualifies. A word costs at most the 299 subsets (1 + 12 + 66 + 220) of column xors with
+/// a bit-clearing test each, plus the parity: measured on an emulated Cortex-M4 (size-optimised), a whole
+/// frame decode with both words at that worst is 26,405 instructions, twice per 20 ms frame.
+/// (`tests` checks all 2048 syndromes against mbelib's table, built there only.)
+pub fn golay_fix(syndrome: u32) -> u32 {
+    // at most n bits set in x, by clearing the lowest set bit n times
+    fn at_most(x: u32, n: u32) -> bool {
+        let (mut x, mut n) = (x, n);
+        while n > 0 {
+            if x == 0 {
+                return true;
             }
-            b += 1;
+            x &= x - 1;
+            n -= 1;
         }
-        a += 1;
+        x == 0
     }
-    t
-};
+    if at_most(syndrome, 3) {
+        return 0; // errors only in the parity bits
+    }
+    for (i, &gi) in GOLAY_GEN.iter().enumerate() {
+        if at_most(syndrome ^ gi as u32, 2) {
+            return 1 << (11 - i);
+        }
+    }
+    for (i, &gi) in GOLAY_GEN.iter().enumerate() {
+        for (j, &gj) in GOLAY_GEN.iter().enumerate().skip(i + 1) {
+            if at_most(syndrome ^ (gi ^ gj) as u32, 1) {
+                return (1 << (11 - i)) | (1 << (11 - j));
+            }
+        }
+    }
+    for (i, &gi) in GOLAY_GEN.iter().enumerate() {
+        for (j, &gj) in GOLAY_GEN.iter().enumerate().skip(i + 1) {
+            for (k, &gk) in GOLAY_GEN.iter().enumerate().skip(j + 1) {
+                if syndrome == (gi ^ gj ^ gk) as u32 {
+                    return (1 << (11 - i)) | (1 << (11 - j)) | (1 << (11 - k));
+                }
+            }
+        }
+    }
+    0 // unreachable: every syndrome is one pattern of at most three bits
+}
 
 /// 1 / 2π to 192 bits, most significant word first, for the exact reduction of a phase to turns.
 pub static INV_TAU: [u64; 3] = [0x28be_60db_9391_054a, 0x7f09_d5f4_7d4d_3770, 0x36d8_a566_4f10_e410];
@@ -594,5 +636,52 @@ mod tests {
         assert!(ulps(K096PI, 0.96f32 as f64 * PI) == 0);
         assert_eq!(UV_STEP, 1.0 / 3.0);
         assert_eq!(UV_OFFSET, UV_STEP * 2.0 / 2.0);
+    }
+
+    #[test]
+    fn prba24_is_exactly_i8_sixteenths() {
+        for (i, row) in PRBA24_F32.iter().enumerate() {
+            for (j, &v) in row.iter().enumerate() {
+                assert_eq!((PRBA24[i][j] as f32 / 16.0).to_bits(), v.to_bits(), "PRBA24 {i} {j}");
+                assert!((-21..=28).contains(&PRBA24[i][j]), "PRBA24 {i} {j}");
+            }
+        }
+    }
+
+    #[test]
+    fn golay_fix_is_mbelibs_syndrome_table() {
+        // mbelib's table, built here (in the test only, never in the image): the data bits of the unique
+        // error pattern of at most three bits with each syndrome.
+        fn set(t: &mut [u16; 2048], e: u32) {
+            t[(golay_parity(e >> 11) ^ (e & 0x7ff)) as usize] = (e >> 11) as u16;
+        }
+        let mut old = [0u16; 2048]; // syndrome 0: nothing to flip
+        for a in 0..23u32 {
+            set(&mut old, 1 << a);
+            for b in a + 1..23 {
+                set(&mut old, 1 << a | 1 << b);
+                for c in b + 1..23 {
+                    set(&mut old, 1 << a | 1 << b | 1 << c);
+                }
+            }
+        }
+        for syndrome in 0..2048u32 {
+            assert_eq!(golay_fix(syndrome), old[syndrome as usize] as u32, "syndrome {syndrome:x}");
+        }
+        // Hence every received word: a word's decoding depends on it only through its syndrome and its data
+        // bits. Checked at the word level for every syndrome with five data patterns, and on a dense stride
+        // (997, coprime with 2^23: 8419 words) over all 2^23 words.
+        for data in [0u32, 0xabc, 0xfff, 0x5a5, 0x123] {
+            for syndrome in 0..2048u32 {
+                let word = data << 11 | (golay_parity(data) ^ syndrome);
+                assert_eq!((word >> 11) ^ golay_fix(syndrome), data ^ old[syndrome as usize] as u32);
+            }
+        }
+        let mut word = 0u32;
+        while word < (1 << 23) {
+            let s = golay_parity(word >> 11) ^ (word & 0x7ff);
+            assert_eq!((word >> 11) ^ golay_fix(s), (word >> 11) ^ old[s as usize] as u32, "word {word:x}");
+            word += 997;
+        }
     }
 }

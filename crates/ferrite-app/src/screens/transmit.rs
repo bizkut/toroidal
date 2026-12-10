@@ -76,7 +76,7 @@ pub fn ptt_refusal(app: &App, slot: u8) -> Option<Refusal> {
 /// picture, an APRS frame) refuses it too, here, before anything is sent (TX-24.2, SSTV-5.6): the Radio task's own
 /// refusal was answered with an unkey, which cut the picture and left the SSTV screen stuck on "Sending". The
 /// automatic transmissions wait for it instead (`App::tx_busy`).
-fn key_refusal(app: &App, slot: u8) -> Option<Refusal> {
+pub(crate) fn key_refusal(app: &App, slot: u8) -> Option<Refusal> {
     if app.radio.data_keyed {
         return Some(Refusal::InProgress);
     }

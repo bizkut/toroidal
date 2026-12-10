@@ -1366,15 +1366,25 @@ fn split_in_the_value_editor() {
     assert!(matches!(t.app.screen(), Screen::Entry(e) if e.to == EntryFor::SplitTx), "{:?}", t.app.screen());
 }
 
-/// A scope report: `peak` dB over a -120 dBm floor on bar `at`, sweep number `sweeps`.
-fn scope_live(t: &mut T, centre: Freq10, at: usize, peak: u8, sweeps: u8, open: bool, listen: Freq10) {
+/// A scope report: `peak` dB over a -120 dBm floor on bar `at`, sweep number `sweeps`; `listen`: the Radio task is
+/// on one frequency; `trig`: its trigger's signals so far (SCOPE-10), the last on bar `at`.
+#[allow(clippy::too_many_arguments)]
+fn scope_live(t: &mut T, centre: Freq10, at: usize, peak: u8, sweeps: u8, open: bool, listen: bool, trig: u8) {
     let mut bars = [0u8; ferrite_core::msg::SCOPE_BARS];
     for b in bars[..60].iter_mut() {
         *b = 40;
     }
     bars[at] = 40 + peak;
-    t.live.mode = ferrite_core::msg::ModeLive::Scope { centre, bars, n: 60, sweeps, listen, open };
+    t.live.mode = ferrite_core::msg::ModeLive::Scope { centre, bars, n: 60, sweeps, listen, open, trig, at: at as u8 };
     t.wait(100);
+}
+
+/// The scope screen's state.
+fn sc(t: &T) -> crate::screens::scope::Scope {
+    match t.app.screen() {
+        Screen::Scope(s) => s,
+        s => panic!("not the scope: {s:?}"),
+    }
 }
 
 /// SCOPE-3, SCOPE-12.1, SCOPE-12.2: SIDE1 listens to the marker and PTT then transmits there; PTT while sweeping
@@ -1397,25 +1407,30 @@ fn scope_listen_and_talk() {
     assert!(t.cmds().iter().any(|c| matches!(c, RadioCmd::Transmit { on: true, .. })));
 }
 
-/// SCOPE-10: Monitor listens to the strongest after 3 sweeps over the line, and sweeps again once it closes.
+/// SCOPE-10 (this build's change): the trigger's line, action and mode go to the Radio task, which finds the signal
+/// and listens itself; the screen follows its report: a new signal while sweeping shows as the trigger's listen
+/// (BACK in the hints), and the Radio task sweeping on ends it. The screen sends no listen of its own for it.
+/// (Was: the screen listened after three sweeps with the strongest bar over the line, and stopped when the squelch
+/// closed or 2 s passed without it opening; the timing now lives in `ferrite_core::scopetrig`, tested there.)
 #[test]
-fn scope_trigger_monitors() {
+fn scope_10_monitor_follows_the_radio_task() {
     let mut t = T::new();
     t.app.set.scope_trig = 1;
     t.hold(Key::Digit(1));
     let c = t.freq();
     t.hold(Key::Digit(3)); // the line at 3/10 of the graph: 33 px, 17 dB
-    t.cmds();
-    for k in 1..=2 {
-        scope_live(&mut t, c, 40, 30, k, false, 0);
-    }
-    assert!(!t.cmds().iter().any(|c| matches!(c, RadioCmd::ScopeListen { .. })), "not before the third sweep");
-    scope_live(&mut t, c, 40, 30, 3, false, 0);
-    let f = c + 10 * 2500;
-    assert!(t.cmds().contains(&RadioCmd::ScopeListen { freq: f, mode: 0 }));
-    scope_live(&mut t, c, 40, 30, 3, true, f);
-    scope_live(&mut t, c, 40, 30, 3, false, f);
-    assert!(t.cmds().contains(&RadioCmd::ScopeListen { freq: 0, mode: 0 }), "squelch closed: sweep again");
+    assert!(t.cmds().contains(&RadioCmd::ScopeTrigger { line: 3, act: 1, mode: 0 }), "the line to the Radio task at once");
+    scope_live(&mut t, c, 40, 30, 1, false, false, 5); // signals found before: not news
+    assert_eq!(sc(&t).listen, 0);
+    scope_live(&mut t, c, 40, 30, 1, false, true, 6);
+    assert_eq!((sc(&t).listen, sc(&t).at), (3, 40), "the Radio task listens on bar 40");
+    scope_live(&mut t, c, 40, 30, 1, true, true, 6);
+    assert_eq!(sc(&t).listen, 3, "held while the Radio task listens, open or not");
+    scope_live(&mut t, c, 40, 30, 1, false, false, 6);
+    assert_eq!(sc(&t).listen, 0, "it swept on: sweeping");
+    assert!(!t.cmds().iter().any(|c| matches!(c, RadioCmd::ScopeListen { .. })), "no listen sent by the screen");
+    t.tap(Key::Star);
+    assert!(t.cmds().contains(&RadioCmd::ScopeTrigger { line: 3, act: 1, mode: 1 }), "the mode a triggered listen uses");
 }
 
 /// SCOPE-3: # centres on the strongest; a typed centre sweeps there.
@@ -1424,7 +1439,7 @@ fn scope_centre_on_strongest_and_typed() {
     let mut t = T::new();
     t.hold(Key::Digit(1));
     let c = t.freq();
-    scope_live(&mut t, c, 10, 30, 1, false, 0);
+    scope_live(&mut t, c, 10, 30, 1, false, false, 0);
     t.cmds();
     t.tap(Key::Hash);
     let s = c - 20 * 2500;
@@ -1668,7 +1683,7 @@ fn scope_bars_redraw_in_place() {
         }
         let c = t.freq();
         for (k, (at, peak)) in [(10usize, 30u8), (40, 5), (25, 60), (59, 0)].into_iter().enumerate() {
-            scope_live(&mut t, c, at, peak, k as u8, false, 0);
+            scope_live(&mut t, c, at, peak, k as u8, false, false, 0);
             same(&mut t, &mut fb, if layout_strip { "home strip" } else { "scope screen" });
         }
     }
@@ -1729,6 +1744,8 @@ fn stops(m: Mode, c: &RadioCmd) -> bool {
         Mode::Sat => matches!(c, RadioCmd::SatRx(0)),
         Mode::Acars => matches!(c, RadioCmd::AcarsRx(0)),
         Mode::Dstar => matches!(c, RadioCmd::DstarRx(0)),
+        Mode::Sonde => matches!(c, RadioCmd::SondeRx(0)),
+        Mode::Cw => matches!(c, RadioCmd::Keyer { wpm: 0, .. }),
         Mode::Off => false,
     }
 }
@@ -1756,14 +1773,16 @@ fn start(t: &mut T, m: Mode) {
         Mode::Sat => t.open(Dest::Satellites),
         Mode::Acars => t.open(Dest::Acars),
         Mode::Dstar => t.open(Dest::Dstar),
+        Mode::Sonde => t.open(Dest::Sonde),
+        Mode::Cw => t.open(Dest::Cw),
         Mode::Off => {}
     }
     assert_eq!(t.app.radio.mode, m, "{m:?} runs");
 }
 
-const MODES: [Mode; 10] = [Mode::Scope, Mode::Strip, Mode::Tone, Mode::Counter, Mode::Fm, Mode::Hf, Mode::Xb, Mode::Sat, Mode::Acars, Mode::Dstar];
+const MODES: [Mode; 12] = [Mode::Scope, Mode::Strip, Mode::Tone, Mode::Counter, Mode::Fm, Mode::Hf, Mode::Xb, Mode::Sat, Mode::Acars, Mode::Dstar, Mode::Sonde, Mode::Cw];
 /// The modes a screen runs (decision 352: FM broadcast is a slot in the band, which plays until it is tuned out).
-const SCREEN_MODES: [Mode; 9] = [Mode::Scope, Mode::Strip, Mode::Tone, Mode::Counter, Mode::Hf, Mode::Xb, Mode::Sat, Mode::Acars, Mode::Dstar];
+const SCREEN_MODES: [Mode; 11] = [Mode::Scope, Mode::Strip, Mode::Tone, Mode::Counter, Mode::Hf, Mode::Xb, Mode::Sat, Mode::Acars, Mode::Dstar, Mode::Sonde, Mode::Cw];
 
 /// HOME-2, SCOPE-4 and each mode's own rules: an exclusive mode stops with its screen, however the screen is left
 /// (BACK, hold BACK, the screen's timeout, PTT; the strip by leaving its layout), and only then: the Radio task
@@ -1922,7 +1941,7 @@ fn input_first_on_the_scope() {
             *b = 40 + (i * 7 % 60) as u8;
         }
         let n = if m == Mode::Strip { crate::screens::scope::STRIP_BARS } else { crate::screens::scope::bars_n(&t.app) } as u8;
-        t.live.mode = ModeLive::Scope { centre: t.app.radio.centre.max(t.freq()), bars, n, sweeps: 1, listen: 0, open: false };
+        t.live.mode = ModeLive::Scope { centre: t.app.radio.centre.max(t.freq()), bars, n, sweeps: 1, listen: false, open: false, trig: 0, at: 0 };
         t.wait(100);
         let mut lcd = Pending(FrameBuffer::new(), Vec::new(), true);
         t.app.render(&mut lcd, &t.live, &dev, &store());
@@ -2030,7 +2049,7 @@ fn random_use_keeps_modes_in_step() {
         Key::Menu, Key::Exit, Key::Up, Key::Down, Key::Left, Key::Right, Key::Slot, Key::VfoMem, Key::Digit(0),
         Key::Digit(1), Key::Digit(3), Key::Digit(7), Key::Star, Key::Hash, Key::Side(1), Key::Side(2),
     ];
-    const DESTS: [Dest; 10] = [Dest::BandScope, Dest::ToneSearch, Dest::Counter, Dest::HfMode, Dest::Crossband, Dest::Scan, Dest::Squelch, Dest::Satellites, Dest::Acars, Dest::Dstar];
+    const DESTS: [Dest; 12] = [Dest::BandScope, Dest::ToneSearch, Dest::Counter, Dest::HfMode, Dest::Crossband, Dest::Scan, Dest::Squelch, Dest::Satellites, Dest::Acars, Dest::Dstar, Dest::Sonde, Dest::Cw];
     #[derive(Clone, Copy, PartialEq, Debug)]
     enum Kind {
         Sweep,
@@ -2042,6 +2061,8 @@ fn random_use_keeps_modes_in_step() {
         Sat,
         Acars,
         Dstar,
+        Sonde,
+        Cw,
     }
     // the exclusive part (the broadcast is tracked apart: it may play beside the strip)
     fn kind(m: Mode) -> Option<Kind> {
@@ -2055,6 +2076,8 @@ fn random_use_keeps_modes_in_step() {
             Mode::Sat => Some(Kind::Sat),
             Mode::Acars => Some(Kind::Acars),
             Mode::Dstar => Some(Kind::Dstar),
+            Mode::Sonde => Some(Kind::Sonde),
+            Mode::Cw => Some(Kind::Cw),
         }
     }
     // the Radio task's view: what a command starts (Some) or stops (None)
@@ -2069,6 +2092,8 @@ fn random_use_keeps_modes_in_step() {
             RadioCmd::SatRx(f) => (Kind::Sat, *f != 0),
             RadioCmd::AcarsRx(f) => (Kind::Acars, *f != 0),
             RadioCmd::DstarRx(f) => (Kind::Dstar, *f != 0),
+            RadioCmd::SondeRx(f) => (Kind::Sonde, *f != 0),
+            RadioCmd::Keyer { wpm, .. } => (Kind::Cw, *wpm != 0),
             _ => return None,
         })
     }
@@ -2182,7 +2207,7 @@ fn random_use_keeps_modes_in_step() {
                 assert_eq!(m, Mode::Strip, "seed {seed} step {step} ({what}): only home's strip sweeps beside a broadcast");
                 assert!(!t.app.in_bcast_band(t.app.active), "seed {seed} step {step} ({what}): not with the broadcast slot active (HOME-14)");
             }
-            let mode_screen = |s: &Screen| matches!(s, Screen::Scope(_) | Screen::ToneSearch(_) | Screen::Counter(_) | Screen::Hf(_) | Screen::Crossband(_) | Screen::Sat(_) | Screen::Acars(_) | Screen::Dstar(_));
+            let mode_screen = |s: &Screen| matches!(s, Screen::Scope(_) | Screen::ToneSearch(_) | Screen::Counter(_) | Screen::Hf(_) | Screen::Crossband(_) | Screen::Sat(_) | Screen::Acars(_) | Screen::Dstar(_) | Screen::Sonde(_) | Screen::Cw(_));
             if t.app.screen() == Screen::Home && t.app.set.layout == 0 && !t.app.back.iter().flatten().any(mode_screen) {
                 let want = if t.app.bcast_slot().is_some() && t.app.radio.keyed.is_none() { Mode::Fm } else { Mode::Off };
                 assert_eq!(m, want, "seed {seed} step {step} ({what}): home is normal receive, or the broadcast slot's");

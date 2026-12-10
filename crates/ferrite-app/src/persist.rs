@@ -9,7 +9,7 @@
 
 use crate::chan::ChannelStore;
 use crate::screens::hf::HfMem;
-use crate::settings::{Settings, Text};
+use crate::settings::{CwCfg, Settings, Text};
 use crate::slot::SlotCfg;
 use crate::{App, SLOTS};
 use ferrite_core::msg::{RadioCmd, XbCfg};
@@ -138,6 +138,28 @@ macro_rules! persist {
 persist!(crate::data::Pos { lat, lon });
 persist!(XbCfg { side1, side2, power, timeout_10s, hang_ds, flags });
 persist!(HfMem { freq, mode, step, bw, agc, lna, bfo, recent, bands, band_bfo });
+
+/// CW-1: the CW keyer's four bytes. CW-7: none in the bench build, which has no keyer: its record reads as an older
+/// one's in the others (the defaults), and theirs as one with more at its end in it.
+impl Persist for CwCfg {
+    fn save(&self, s: &mut dyn Sink) {
+        if ferrite_core::keyer::BUILT {
+            self.kind.save(s);
+            self.wpm.save(s);
+            self.pitch.save(s);
+            self.swap.save(s);
+        }
+    }
+    fn load(&mut self, r: &mut dyn Source) {
+        if ferrite_core::keyer::BUILT {
+            self.kind.load(r);
+            self.wpm.load(r);
+            self.pitch.load(r);
+            self.swap.load(r);
+        }
+    }
+}
+
 /// A slot's settings. Split rides in the reverse byte (bit 0 reverse, bit 1 split) so the record keeps its
 /// length and older records (0 or 1 there) read as not split.
 impl Persist for SlotCfg {
@@ -176,18 +198,18 @@ persist!(Settings {
     scope_dwell, scope_trig, scope_line, scope_wf, scope_mode, term_colour,
     aprs_mode, predictive,
     lpm, lpm_below, spare_tokens, backlight, keypad_light, leds, auto_off, auto_lock, dtmf_sidetone, arrival_tone,
-} bits { show_hidden, chan_only, cable_log, aprs_fixed, scan_tx, acars_text, pocsag_named } then { pon, pon_text, tone_level, scan_resume, scan_prio, tail_mode, tail_phase, end_tone, dtmf_ms, dtmf_delay, cw_id, gps, gps_rxtx, arrival, kiss_port, pocsag_on, pocsag_freq, pocsag_cap, popups, key_beep, beep_vol, alert_tones, vox, vox_level, vox_tail, fm_sleep, brightness, brightness_night, tx_light, wake_on, spare_temp, mic_gain, tx_timeout, menu_timeout, pause_time, spare_lock, busy_default, smeter_dbm, ch_display, scan_down, scan_return_hit, msg_vol, mcu_fixed, sq_chip_old, aprs_mute, dtmf_rx, aprs_share, local, sat_min_el, decode_log, sq_soft, tracker, kiss_via, mic_v2, pocsag_fast, acars_freq, resume_tool, theme_color, air_freq, email_more, permit_on, permit_hz, permit_ms, ptt_b, dim, dim_off, tx_hpf, preemph, rx_hpf, deemph });
+} bits { show_hidden, chan_only, cable_log, aprs_fixed, scan_tx, acars_text, pocsag_named } then { pon, pon_text, tone_level, scan_resume, scan_prio, tail_mode, tail_phase, end_tone, dtmf_ms, dtmf_delay, cw_id, gps, gps_rxtx, arrival, kiss_port, pocsag_on, pocsag_freq, pocsag_cap, popups, key_beep, beep_vol, alert_tones, vox, vox_level, vox_tail, fm_sleep, brightness, brightness_night, tx_light, wake_on, spare_temp, mic_gain, tx_timeout, menu_timeout, pause_time, spare_lock, busy_default, smeter_dbm, ch_display, scan_down, scan_return_hit, msg_vol, mcu_fixed, sq_chip_old, aprs_mute, dtmf_rx, aprs_share, local, sat_min_el, decode_log, sq_soft, tracker, kiss_via, mic_v2, pocsag_fast, acars_freq, resume_tool, theme_color, air_freq, email_more, permit_on, permit_hz, permit_ms, ptt_b, dim, dim_off, tx_hpf, preemph, rx_hpf, deemph, cw });
 
 /// TONE-21: the talk permit's bytes at the settings record's end (0 7 5 7's on/off, then each step's pitch and
 /// length): a test that cuts a record to an older one's length cuts these too.
 #[cfg(test)]
 pub(crate) const PERMIT_BYTES: usize = 1 + 4 * ferrite_core::permit::SLOTS;
 
-/// KEY-7.7, DISP-15.8, DISP-15.9, SND-15: the bytes after the talk permit (0 9 1 4's PTT B, 0 7 4 6's Dim, 0 7 4 7's
-/// time, then 0 8 8 6 to 0 8 8 9's four filters), a byte each: a test that cuts a record to an older one's length
-/// cuts these too.
+/// KEY-7.7, DISP-15.8, DISP-15.9, SND-15, CW-1: the bytes after the talk permit (0 9 1 4's PTT B, 0 7 4 6's Dim, 0 7 4
+/// 7's time, 0 8 8 6 to 0 8 8 9's four filters, then 0 4 7 1 to 0 4 7 4's CW keyer), a byte each: a test that cuts a
+/// record to an older one's length cuts these too.
 #[cfg(test)]
-pub(crate) const KEYS_DIM_AF_BYTES: usize = 7;
+pub(crate) const KEYS_DIM_AF_BYTES: usize = 11;
 
 /// The format of [`App::save_state`]; a reader of a different one keeps the defaults. 2 (decision 333): a slot's
 /// zone is 2 bytes; version 1's one byte (255 no zone, 254 Local) still reads, so a settings record copied over

@@ -118,6 +118,10 @@ pub enum Dest {
     Acars,
     /// B27: D-STAR stations heard (MENU 0 3 9; on trial).
     Dstar,
+    /// B28: radiosondes heard (MENU 0 4 6; on trial).
+    Sonde,
+    /// B29: the CW keyer (MENU 0 4 7 5; CW-1).
+    Cw,
     /// B15: frequency counter (MENU 0 3 2).
     Counter,
     /// B17: an alert (SAME, DSC distress).
@@ -182,6 +186,8 @@ pub enum Dest {
     KeyTest,
     /// D10: advanced squelch per band (MENU 0 9 9 1).
     AdvSquelch,
+    /// D26: receive diagnostics, the active slot's receiver live (MENU 0 9 9 5, DIAG-1).
+    RxDiag,
     /// D15: SSB patch confirm at boot.
     SsbConfirm,
     /// D16: SSB patch (MENU 0 9 6).
@@ -245,6 +251,8 @@ impl Dest {
             Sstv => ("SSTV", "27a", "B25"),
             Acars => ("ACARS", "27b", "B26"),
             Dstar => ("D-STAR", "27c", "B27"),
+            Sonde => ("Radiosondes", "27d", "B28"),
+            Cw => ("CW keyer", "15a", "B29"),
             Counter => ("Frequency counter", "22", "B15"),
             Alert => ("Alert", "23", "B17"),
             Crossband => ("Crossband repeater", "19", "B18"),
@@ -275,6 +283,7 @@ impl Dest {
             Calibration => ("Calibration", "35", "D8"),
             KeyTest => ("Key test", "7", "D9"),
             AdvSquelch => ("Advanced squelch", "12", "D10"),
+            RxDiag => ("Receive diagnostics", "12", "D26"),
             SsbConfirm => ("SSB patch confirm", "30", "D15"),
             SsbPatch => ("SSB patch", "20a", "D16"),
             LinkStatus => ("Link status", "29", "D17"),
@@ -323,7 +332,7 @@ impl Dest {
 }
 
 /// Every destination once (groups and lists by one example each), for tests and the screen inventory.
-pub const ALL: [Dest; 75] = {
+pub const ALL: [Dest; 78] = {
     use Dest::*;
     [
         Entry(1), ChannelEdit, Value(Item::Squelch), Tones, Text(super::text::TextFor::Callsign), PositionEntry, SaveChannel, AddRepeater, RangePreset,
@@ -333,13 +342,13 @@ pub const ALL: [Dest; 75] = {
         Browse, Zones, RangePresets, SkipList, Waypoints, WaypointGo, GpsPosition, HfRecent, Quick,
         Advanced, Group(5), Sub(9, 1), Status, About, Calibration, KeyTest, AdvSquelch, SsbConfirm, SsbPatch,
         LinkStatus, WriteProgress, PowerOff, EmptyBattery, Mailbox,
-        Group(1), Sub(4, 2), Value(Item::Power), FinishUpdate, Satellites, AutoReply, Sstv, Acars, AprsTraffic, SmartBeacon, Dstar,
+        Group(1), Sub(4, 2), Value(Item::Power), FinishUpdate, Satellites, AutoReply, Sstv, Acars, AprsTraffic, SmartBeacon, Dstar, Sonde, RxDiag, Cw,
     ]
 };
 
 /// MENU 0 paths that open a screen or a third-level list (manual Appendix A). Every other path
 /// is a plain value, edited in its group's list.
-pub const MENU0: [(&[u8], Dest); 61] = [
+pub const MENU0: [(&[u8], Dest); 65] = [
     (&[1, 6], Dest::Sub(1, 6)),
     (&[1, 4], Dest::RangePresets),
     (&[1, 5], Dest::SkipList),
@@ -362,6 +371,9 @@ pub const MENU0: [(&[u8], Dest); 61] = [
     (&[4, 2, 1], Dest::Pages), // DEC-22
     (&[4, 5], Dest::Sub(4, 5)),
     (&[4, 5, 2], Dest::LocationCodes),
+    (&[4, 6], Dest::Sonde), // SONDE-1
+    (&[4, 7], Dest::Sub(4, 7)), // CW-1
+    (&[4, 7, 5], Dest::Cw),
     (&[5, 9, 9], Dest::AutoReply),
     (&[5, 6, 6], Dest::SmartBeacon), // APRS-24.2
     (&[5, 1], Dest::AprsHeard),
@@ -397,6 +409,7 @@ pub const MENU0: [(&[u8], Dest); 61] = [
     (&[9, 9, 1], Dest::AdvSquelch),
     (&[9, 6], Dest::SsbPatch),
     (&[9, 9, 2], Dest::Calibration),
+    (&[9, 9, 5], Dest::RxDiag), // DIAG-1
     (&[9, 7], Dest::Sub(9, 7)),
     (&[9, 7, 1], Dest::Setup),
     (&[9, 7, 2], Dest::Confirm),
@@ -446,8 +459,8 @@ pub fn enter(dest: Dest, app: &mut App) -> Screen {
         Dest::EventLog => Screen::Log(super::log::Log::new()),
         Dest::Pages => Screen::Log(super::log::Log::pages()), // DEC-22: the log on its pager filter
         Dest::EventDetail => Screen::Log(super::log::Log { detail: true, ..super::log::Log::new() }),
-        Dest::AprsHeard => Screen::Aprs(super::aprs::Aprs { cur: Default::default(), station: false, call: 0 }),
-        Dest::AprsStation => Screen::Aprs(super::aprs::Aprs { cur: Default::default(), station: true, call: 0 }),
+        Dest::AprsHeard => Screen::Aprs(super::aprs::Aprs { cur: Default::default(), station: false, call: 0, radar: 0 }),
+        Dest::AprsStation => Screen::Aprs(super::aprs::Aprs { cur: Default::default(), station: true, call: 0, radar: 0 }),
         Dest::AprsSent => Screen::AprsSent(super::aprs::Sent { cur: Default::default() }),
         Dest::AprsTraffic => Screen::AprsTraffic(super::aprs::Traffic { cur: Default::default(), at: None }),
         Dest::AprsMessages => Screen::Msgs(super::msgs::Msgs { cur: Default::default(), open: false }),
@@ -480,6 +493,7 @@ pub fn enter(dest: Dest, app: &mut App) -> Screen {
         Dest::About => Screen::Info(Info { page: Page::About }),
         Dest::Calibration => Screen::Info(Info { page: Page::Calibration }),
         Dest::AdvSquelch => Screen::Info(Info { page: Page::AdvSquelch }),
+        Dest::RxDiag => Screen::Info(Info { page: Page::RxDiag }),
         Dest::SsbPatch => Screen::Info(Info { page: Page::SsbPatch }),
         Dest::SsbConfirm => Screen::Info(Info { page: Page::SsbConfirm }),
         Dest::PowerOff => Screen::Info(Info { page: Page::PowerOff }),
@@ -501,6 +515,8 @@ pub fn enter(dest: Dest, app: &mut App) -> Screen {
         Dest::Sstv => super::sstv::open(app),
         Dest::Acars => super::acars::open(app),
         Dest::Dstar => super::dstar::open(app),
+        Dest::Sonde => super::sonde::open(app),
+        Dest::Cw => super::cw::open(app),
         Dest::Alert => Screen::Alert(super::alert::Alert { silenced: false }),
         // Every destination has its own screen now; a new one shows the placeholder until it is built.
         #[allow(unreachable_patterns)]

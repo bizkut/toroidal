@@ -351,6 +351,8 @@ fn keyed_remote_mode(app: &App, live: &LiveAll, l: &mut Line) {
         Mode::Sat => b"sat",
         Mode::Acars => b"acars",
         Mode::Dstar => b"dstar",
+        Mode::Sonde => b"sonde",
+        Mode::Cw => b"cw",
     });
 }
 
@@ -1578,6 +1580,8 @@ pub fn id(s: Screen) -> &'static str {
         Screen::Sstv(_) => "Sstv",
         Screen::Acars(_) => "Acars",
         Screen::Dstar(_) => "Dstar",
+        Screen::Sonde(_) => "Sonde",
+        Screen::Cw(_) => "Cw",
         Screen::Text(_) => "Text",
         Screen::Save(_) => "Save",
         Screen::Confirm(_) => "Confirm",

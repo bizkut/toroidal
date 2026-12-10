@@ -1,8 +1,9 @@
 //! The system's read-only pages, one module because they are one pattern (a title, label + value rows, a note
 //! at the foot): About, System (SELF-9) and the self-test detail (D7; chapter 36, SELF-5 to SELF-8), calibration (D8; CAL-5 to
-//! CAL-7), advanced squelch (D10; SQL-1, SQL-2: read only for now), SSB patch status (D16; HF-20, SELF-6), the
-//! SSB patch confirm at boot (D15; INST-12), add a device (D19), power off (D22; PWR-17), empty battery
-//! (D23; PWR-16) and the mailbox (D24; chapter 38, no menu number yet).
+//! CAL-7), advanced squelch (D10; SQL-1, SQL-2: read only for now), receive diagnostics (D26; DIAG-1 to DIAG-5,
+//! `ferrite_core::rxdiag`), SSB patch status (D16; HF-20, SELF-6), the SSB patch confirm at boot (D15; INST-12),
+//! add a device (D19), power off (D22; PWR-17), empty battery (D23; PWR-16) and the mailbox (D24; chapter 38, no
+//! menu number yet).
 //!
 //! Each page is data ([`def`]): its rows are a [`super::table`] table naming a value function, so adding a row is
 //! one line.
@@ -41,6 +42,8 @@ pub enum Page {
     Mailbox,
     /// D25, UPD-16: the chip's data is another layout's, or Console is writing it raw (LINK-61).
     FinishUpdate,
+    /// D26, DIAG-2: what the active slot's receiver sees and why it is or isn't heard (MENU 0 9 9 5).
+    RxDiag,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -320,6 +323,161 @@ const MAILBOX: [InfoRow; 4] = [
     ("Messages", |_, b| fixed(b, "None", SUB)),
 ];
 
+/// DIAG-2: what the page reads, or None when the receive tick doesn't read the active slot now: transmitting, or an
+/// exclusive mode has the receivers (DIAG-4 names those itself), or nothing has come yet.
+fn rx(c: &Ctx<'_, ()>) -> Option<ferrite_core::rxdiag::RxDiag> {
+    use super::activity::Mode;
+    let keyed = c.live.tx.keyed || c.app.radio.keyed.is_some();
+    (!keyed && matches!(c.app.radio.mode, Mode::Off | Mode::Fm)).then(|| c.live.mode.diag()).flatten()
+}
+
+/// DIAG-2: a reading the receive tick takes on the slot's chip, while it does: with no chip now (off, the broadcast's
+/// band, Battery Save) the last one would be old.
+fn read_now(c: &Ctx<'_, ()>) -> Option<ferrite_core::rxdiag::RxDiag> {
+    use ferrite_core::rxdiag::Why;
+    rx(c).filter(|d| !matches!(d.why, Why::NotRead | Why::Off | Why::Broadcast | Why::Asleep))
+}
+
+fn dash(b: &mut Buf<40>) -> u16 {
+    fixed(b, "-", SUB)
+}
+
+/// DIAG-2: an RSSI threshold on REG_67's scale and a noise one: "-117 dBm, noise 30".
+fn limit(b: &mut Buf<40>, rssi: u8, noise: u8) -> u16 {
+    if rssi == 0 && noise == 0 {
+        return dash(b);
+    }
+    let _ = uwrite!(b, "{} dBm, noise {}", rssi as i16 / 2 - 160, noise);
+    TEXT
+}
+
+/// DIAG-4: why the active slot isn't heard, in plain words, or that it is.
+fn why_text(c: &Ctx<'_, ()>) -> (&'static str, u16) {
+    use super::activity::Mode;
+    use ferrite_core::rxdiag::Why;
+    let (app, a) = (c.app, c.app.active);
+    if c.live.tx.keyed || app.radio.keyed.is_some() {
+        return ("Muted: transmitting", AMBER);
+    }
+    let mode = match app.radio.mode {
+        Mode::Off | Mode::Fm => None,
+        Mode::Scope | Mode::Strip => Some("Muted: band scope"),
+        Mode::Tone => Some("Muted: tone search"),
+        Mode::Counter => Some("Muted: counter"),
+        Mode::Hf => Some("Muted: HF mode"),
+        Mode::Xb => Some("Muted: crossband"),
+        Mode::Sat => Some("Muted: satellites"),
+        Mode::Acars => Some("Muted: ACARS"),
+        Mode::Dstar => Some("Muted: D-STAR"),
+        Mode::Sonde => Some("Muted: radiosondes"),
+        Mode::Cw => None, // CW-2: the receivers carry on under the keyer
+    };
+    if let Some(m) = mode {
+        return (m, AMBER);
+    }
+    let Some(d) = c.live.mode.diag() else { return ("Not read yet", SUB) };
+    let bit = 1u8 << (a as usize % ferrite_core::msg::SLOTS);
+    match d.why {
+        Why::NotRead => ("Not read yet", SUB),
+        Why::Heard => ("On the speaker", GREEN),
+        Why::Off => ("Muted: slot off", AMBER),
+        Why::Broadcast if app.radio.bcast == Some(a) => ("FM broadcast plays it", TEXT),
+        Why::Broadcast => ("Muted: FM broadcast", AMBER),
+        Why::Asleep => ("Asleep: Battery Save", SUB),
+        // HOME-15, APRS-15.2, BCR-4: the mask the Radio task has is the user's mutes and radio monitor's
+        Why::Muted if app.mute & bit != 0 && app.aprs_slot(a) && app.set.aprs_mute => ("Muted: APRS packets", AMBER),
+        Why::Muted if app.mute & bit != 0 => ("Muted by you", AMBER),
+        Why::Muted => ("Muted: FM broadcast", AMBER),
+        Why::Turn => ("Another slot's turn", SUB),
+        Why::Held => ("Muted: APRS has it", AMBER),
+        Why::Closed => ("Squelch closed", SUB),
+        Why::Probing => ("Finding its tone", AMBER),
+        Why::Tone => ("Tone not matched", AMBER),
+        Why::Other => ("Another slot heard", SUB),
+        Why::Path => ("Muted: after TX", AMBER),
+    }
+}
+
+/// DIAG-2: the receive diagnostics page's rows, always these nine (UI rule 5: they never come and go).
+const RX_DIAG: [InfoRow; 9] = [
+    ("Slot", |c, b| {
+        let a = c.app.active;
+        let _ = uwrite!(b, "{} ", (b'A' + a % 3) as char);
+        b.push(w::freq3(c.app.tuned_freq(a)).as_bytes());
+        b.push(b" ");
+        b.push(crate::slot::MODES[c.app.tuned_cfg(a).mode as usize % crate::slot::MODES.len()].as_bytes());
+        TEXT
+    }),
+    ("Signal", |c, b| {
+        if read_now(c).is_none() {
+            return dash(b);
+        }
+        let _ = uwrite!(b, "{} dBm", c.live.slots[c.app.active as usize % 3].rssi_raw);
+        TEXT
+    }),
+    ("Noise", |c, b| match read_now(c).filter(|d| d.reads != 0) {
+        Some(d) => {
+            let _ = uwrite!(b, "{}", d.noise);
+            TEXT
+        }
+        None => dash(b),
+    }),
+    ("Glitch", |c, b| match read_now(c).filter(|d| d.reads != 0) {
+        Some(d) => {
+            let _ = uwrite!(b, "{}", d.glitch);
+            TEXT
+        }
+        None => dash(b),
+    }),
+    // DIAG-2: the decision and who made it
+    ("Squelch", |c, b| {
+        use ferrite_core::rxdiag::By;
+        let Some(d) = read_now(c) else { return dash(b) };
+        b.push(if d.open { b"Open (".as_slice() } else { b"Closed (" });
+        b.push(match d.by {
+            By::Chip => b"the chip)".as_slice(),
+            By::Soft => b"software)",
+            By::Aprs => b"APRS squelch)",
+            By::Level0 => b"level 0)",
+            By::Monitor => b"monitor)",
+        });
+        if d.open { GREEN } else { TEXT }
+    }),
+    ("Opens at", |c, b| match rx(c) {
+        Some(d) => limit(b, d.rssi_open, d.noise_open),
+        None => dash(b),
+    }),
+    ("Closes at", |c, b| match rx(c) {
+        Some(d) => limit(b, d.rssi_close, d.noise_close),
+        None => dash(b),
+    }),
+    // DIAG-2: the receive tone wanted, and whether it is heard
+    ("Tone", |c, b| {
+        use ferrite_core::rxdiag::Tone;
+        let mut t = Buf::<16>::new();
+        crate::slot::tone_text(c.app.tuned_cfg(c.app.active).heard_tone(), &mut t);
+        if t.is_empty() {
+            return fixed(b, "None set", TEXT);
+        }
+        b.push(t.as_bytes());
+        match read_now(c).map(|d| d.tone) {
+            Some(Tone::Heard) => {
+                b.push(b": heard");
+                GREEN
+            }
+            Some(_) => {
+                b.push(b": not heard");
+                TEXT
+            }
+            None => TEXT,
+        }
+    }),
+    ("Audio", |c, b| {
+        let (s, col) = why_text(c);
+        fixed(b, s, col)
+    }),
+];
+
 const NONE: [InfoRow; 0] = [];
 
 /// HELP-1: About's pages in ◀▶ order; ▶ goes on, ◀ back, round.
@@ -392,6 +550,12 @@ pub(crate) fn def(p: Page) -> PageDef {
             title: "Squelch",
             rows: &ADV_SQUELCH,
             note: Note::Txt(txt!("Noise open, ceiling, RSSI open, glitch and hysteresis per band come from the calibration. Editing comes later.")),
+            hints: &BACK_ONLY,
+        },
+        Page::RxDiag => PageDef {
+            title: "Receive",
+            rows: &RX_DIAG,
+            note: Note::Txt(txt!("Live, for the active slot. Less noise and glitch is a cleaner signal. Thresholds come from the calibration.")),
             hints: &BACK_ONLY,
         },
         Page::SsbPatch => PageDef {

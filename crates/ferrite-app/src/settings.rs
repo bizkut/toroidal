@@ -297,7 +297,7 @@ pub struct Settings {
     pub show_hidden: bool,
     /// 0 9 3 2: channel-only mode (PIN-5): no V/M, MENU 0 or editing; hold # leaves it.
     pub chan_only: bool,
-    /// Cable log (0 9 9 5, TERM-28): the plain log on the cable in the normal build, until a byte arrives. Its
+    /// Cable log (0 9 9 6, TERM-28): the plain log on the cable in the normal build, until a byte arrives. Its
     /// bit was Follow's (0 1 6 2 then, dropped in decision 81), so the saved flag bits after it keep their places.
     pub cable_log: bool,
     /// 0 5 5 4: APRS beacons send the fixed position even with a GPS fix (APRS-31; the bit was Follow return's,
@@ -427,10 +427,30 @@ pub struct Settings {
     pub preemph: bool,
     pub rx_hpf: bool,
     pub deemph: bool,
+    /// 0 4 7 1 to 0 4 7 4 (CW-1): the CW keyer. Stored at the record's end: an older record reads the defaults.
+    pub cw: CwCfg,
 }
 
 /// 0 9 1 4 (KEY-7.7): what PTT B does. Only these two for now; a tool or quick setting may join them later.
 pub const PTT_B_MODES: [&str; 2] = ["Slot B", "Off"];
+
+/// 0 4 7 1 (CW-1): the keyer's kinds, in `ferrite_core::keyer::Kind`'s order.
+pub const CW_KINDS: [&str; 3] = ["Straight key", "Iambic A", "Iambic B"];
+
+/// 0 4 7 1 to 0 4 7 4 (CW-1): the CW keyer's kind ([`CW_KINDS`]), speed (wpm), the sidetone's pitch (an index:
+/// `ferrite_core::keyer::pitch_hz`) and the paddles swapped. CW-7: not stored in the bench build (no keyer there:
+/// `persist`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CwCfg {
+    pub kind: u8,
+    pub wpm: u8,
+    pub pitch: u8,
+    pub swap: bool,
+}
+
+impl CwCfg {
+    pub const DEFAULT: CwCfg = CwCfg { kind: 2, wpm: 20, pitch: 6, swap: false };
+}
 
 /// 0 7 4 7 (DISP-15.9): how long a dimmed screen stays dimmed before it goes dark, minutes (0 never).
 pub const DIM_OFF_TIMES: [u8; 6] = [0, 1, 5, 15, 30, 60];
@@ -702,6 +722,7 @@ impl Settings {
         preemph: true,
         rx_hpf: true,
         deemph: true,
+        cw: CwCfg::DEFAULT,
     };
 
     /// Values a stored or linked record may hold out of range, brought back in (load_settings, the link's
@@ -777,6 +798,13 @@ impl Settings {
         if self.theme_color as usize >= COLORS.len() {
             self.theme_color = Self::DEFAULT.theme_color; // DISP-18.2
         }
+        // CW-1: a damaged (or older) record's keyer inside its ranges (CW-7: none in the bench build)
+        let c = &mut self.cw;
+        if ferrite_core::keyer::BUILT
+            && (c.kind as usize >= CW_KINDS.len() || !(ferrite_core::keyer::WPM_MIN..=ferrite_core::keyer::WPM_MAX).contains(&c.wpm) || c.pitch >= ferrite_core::keyer::PITCHES)
+        {
+            *c = CwCfg::DEFAULT;
+        }
     }
 
     /// TONE-21: the talk permit sequence as the Radio task plays it: the steps, or none while it is off.
@@ -793,6 +821,16 @@ impl Settings {
     /// SND-15 (0 8 8 6 to 0 8 8 9): the BK4829's voice filters as the Radio task takes them.
     pub fn audio_filters(&self) -> ferrite_core::msg::AudioFilters {
         ferrite_core::msg::AudioFilters { tx_hpf: self.tx_hpf, preemph: self.preemph, rx_hpf: self.rx_hpf, deemph: self.deemph }
+    }
+
+    /// CW-1: the keyer's settings as the Radio task takes them.
+    pub fn keyer(&self) -> ferrite_core::keyer::Cfg {
+        ferrite_core::keyer::Cfg { kind: ferrite_core::keyer::Kind::from_u8(self.cw.kind), wpm: self.cw.wpm, swap: self.cw.swap }
+    }
+
+    /// CW-1: the sidetone's pitch (Hz).
+    pub fn cw_pitch_hz(&self) -> u16 {
+        ferrite_core::keyer::pitch_hz(self.cw.pitch)
     }
 
     /// TX-30: 0 8 1's timeout in seconds, 30-600.

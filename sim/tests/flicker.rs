@@ -188,7 +188,15 @@ fn runs() -> impl Iterator<Item = (String, Radio)> {
         r.event(Event::FmStation);
         ("Home broadcast".to_string(), r)
     });
-    screens.chain(homes).chain(bcast)
+    // RADAR-7: the APRS radar, ▶ from the heard list (a page of it, so not in the jump list).
+    let radar = core::iter::once_with(|| {
+        let mut r = radio();
+        r.sim.jump(jump_names().position(|n| n.ends_with("APRS heard")).expect("APRS heard"));
+        r.wait(500);
+        r.press(Key::Right);
+        ("C3 APRS radar".to_string(), r)
+    });
+    screens.chain(homes).chain(bcast).chain(radar)
 }
 
 /// The regression run, shorter than [`exercise`]: a few seconds of traffic, the status bar's events, the knob
@@ -260,6 +268,11 @@ const BUDGET: &[(&str, u64)] = &[
     // the list drawn whole on opening, then the newest station's row each second while its age is under a minute
     // (the sample's newest is 45 s old): 122,648 px measured Dec 10, 2026
     ("B27 D-STAR", 135000),
+    // the page drawn whole on opening, then the sonde's band each second while its age is under a minute (the
+    // sample's newest is a few seconds old): 114,968 px measured Dec 10, 2026
+    ("B28 Radiosondes", 125000),
+    // the page drawn whole on opening; idle keys draw nothing more: 55,448 px measured Dec 10, 2026
+    ("B29 CW keyer", 62000),
     ("B15 Frequency counter", 142000),
     ("B17 Alert", 2541000),
     ("B18 Crossband repeater", 135000),
@@ -271,6 +284,9 @@ const BUDGET: &[(&str, u64)] = &[
     // two-line rows drawn whole on opening (71,944 px measured Nov 25, 2026)
     ("C3b APRS traffic", 75000),
     ("C4 APRS station", 293000),
+    // RADAR-7: each selection move draws the plot (216 x 216) and the band under it again, four moves in the run:
+    // 235,352 px measured Dec 10, 2026
+    ("C3 APRS radar", 295000),
     ("C5 APRS messages", 87000),
     ("C5a Contacts", 9300),
     ("C6 APRS message", 306000),
@@ -301,6 +317,7 @@ const BUDGET: &[(&str, u64)] = &[
     ("D23 Empty battery", 67000),
     ("D24 Mailbox", 10000),
     ("D25 Finish the update", 10000),
+    ("D26 Receive diagnostics", 750000), // Dec 10, 2026: live rows (DIAG-2), the fake's noise and glitch change every step
     ("D3 Settings group #2", 88000),
     ("D3 Settings list #2", 77000), // Nov 10, 2026: the menus' rows 25 px from 22 (14 px text), each row 14 % more
     ("A5 Value editor #2", 70000),

@@ -332,6 +332,33 @@ def menu_never_stops_the_radio(t):
             t.keys("SIDE2")
 
 
+@test("DIAG-1", "DIAG-2", "DIAG-4", pages=("Group", "Info"))
+def receive_diagnostics_page(t):
+    """MENU 0 9 9: Receive diagnostics after MCU clock (the bench build's Cable log after it); 5 MENU opens it:
+    nine rows that stay while it is up (values change in place), the signal in dBm or a dash, and the audio row
+    saying in words why the active slot is or isn't heard; BACK returns to the list."""
+    import time
+    u = t.keys("MENU 0 9 9")
+    t.eq(u.names()[:5], ["Advanced squelch", "Calibration", "Terminal colour", "MCU clock", "Receive diagnostics"],
+         "Receive diagnostics at the end of the user's items")
+    u = t.keys("5 MENU")
+    t.eq(u.id, "Info", "0 9 9 5: the page")
+    rows = ["Slot", "Signal", "Noise", "Glitch", "Squelch", "Opens at", "Closes at", "Tone", "Audio"]
+    t.eq(u.names(), rows, "the nine rows")
+    for _ in range(3):
+        time.sleep(0.5)
+        u = t.ui()
+        t.eq(u.names(), rows, "the same rows a moment later")
+    sig = u.row("Signal")["value"]
+    t.check(sig == "-" or sig.endswith(" dBm"), "the signal in dBm, or a dash", sig)
+    audio = u.row("Audio")["value"]
+    t.check(audio in ("On the speaker", "Squelch closed", "Not read yet", "Another slot's turn", "Asleep: Battery Save",
+                      "Tone not matched", "Another slot heard") or audio.startswith("Muted"),
+            "why it is or isn't heard, in words", audio)
+    u = t.keys("BACK")
+    t.eq(u.id, "Group", "BACK: the list again")
+
+
 @test("MENU-11", pages=("Home", "Value"))
 def everyday_controls_off_the_menu(t):
     """Squelch, power, volume, scan and monitor are reachable from home keys: hold 3 squelch, hold 2 power,

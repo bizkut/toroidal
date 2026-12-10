@@ -2594,6 +2594,9 @@ impl<N: Nor, D: Data> Data for FlashStore<N, D> {
     fn dstar(&self) -> Option<&ferrite_app::dstar::DstarLive> {
         self.extra.dstar()
     }
+    fn sonde(&self) -> Option<&ferrite_app::sonde::SondeLive> {
+        self.extra.sonde()
+    }
     fn stations(&self) -> u16 {
         self.extra.stations()
     }

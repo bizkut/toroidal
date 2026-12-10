@@ -25,6 +25,9 @@ impl Radio {
         let n = n.clamp(1, ferrite_core::msg::SCOPE_BARS as u8);
         let keep = self.scope.as_ref().filter(|sc| sc.centre == centre && sc.step == step as Freq10 && sc.n == n);
         let last = keep.map_or([0; ferrite_core::msg::SCOPE_BARS], |sc| sc.last);
+        // SCOPE-10: the trigger on the scope's own sweep, not home's strip; its floor from the bars kept, if any
+        let mut trig = if strip { ferrite_core::scopetrig::Trigger::OFF } else { ferrite_core::scopetrig::Trigger::new(self.scope_trig.0, self.scope_trig.1) };
+        trig.swept(&last[..n as usize]);
         self.scope = Some(ScopeRun {
             chip,
             centre,
@@ -41,8 +44,10 @@ impl Radio {
             look: 0,
             since: 0,
             closed: 0,
+            trig,
         });
-        self.live.mode = ModeLive::Scope { centre, bars: last, n, sweeps: 0, listen: 0, open: false };
+        let (fired, at) = self.scope_fired;
+        self.live.mode = ModeLive::Scope { centre, bars: last, n, sweeps: 0, listen: false, open: false, trig: fired, at };
         if self.has(1 - chip) {
             self.tune_chip(1 - chip, None).await;
         }
@@ -97,10 +102,14 @@ impl Radio {
 
     /// The scope's tick: while listening, the squelch decides the audio; while sweeping, the point tuned at the
     /// last wait is read (after the dwell) and the next is tuned. Each sweep's time goes to the bring-up log.
+    /// SCOPE-10: a point over the trigger line is read again where it is before the sweep moves on, and a Monitor
+    /// trigger's listen holds by the level read each tick: the frequency and mode a confirmed signal is to be
+    /// listened on are returned ([`Radio::scope_step`] tunes there).
     /// In slow flash (memory.x): once a point, at least 2 ms apart; the chip's writes it calls stay fast.
     #[inline(never)]
-    pub(super) fn scope_tick(&mut self, now: u32) {
-        let Some(mut sc) = self.scope.take() else { return };
+    pub(super) fn scope_tick(&mut self, now: u32) -> Option<(Freq10, u8)> {
+        use ferrite_core::scopetrig::{Seen, MONITOR};
+        let mut sc = self.scope.take()?;
         let chip = sc.chip;
         // SQL-9.4: a latched or held monitor on the strip's slot holds it there, open, as on home without the strip
         // (it was ignored: monitor worked only once a menu stopped the strip). Not while the slot is muted or off.
@@ -113,6 +122,17 @@ impl Radio {
             let (st, rssi) = (bk.status(), bk.rssi_dbm());
             let open = st.squelch_open || held;
             let mut heard = open;
+            // SCOPE-10: a triggered listen holds while the level stays within the margin under the line; 1.2 s after
+            // it last held, the sweep goes on from the point after it (the squelch is not waited on). The point keeps
+            // this last reading, so the signal coming back is found again.
+            if sc.trig.listening() {
+                let level = (rssi + 160).clamp(1, 255) as u8;
+                if !sc.trig.hold(level, now) {
+                    sc.last[sc.trig.at() as usize % ferrite_core::msg::SCOPE_BARS] = level;
+                    (sc.listen, heard) = (0, false);
+                    log(b"scope trigger ends ", 0);
+                }
+            }
             if let Some(s) = sc.home {
                 // MODE-5: the strip held on its slot's frequency: that slot's tone and quick mute (HOME-15) decide
                 // the audio, its card shows it; HOLD_CLOSED closed polls and the sweep goes on where it was.
@@ -133,19 +153,19 @@ impl Radio {
             self.chip(chip).af_out(if heard { AfOut::Normal } else { AfOut::Mute });
             self.bcast_audio(now, heard); // BCR-24: a call heard mutes the broadcast, which returns 2 s after
             if let ModeLive::Scope { listen, open: o, .. } = &mut self.live.mode {
-                (*listen, *o) = (sc.listen, open);
+                (*listen, *o) = (sc.listen != 0, open);
             }
             let back = sc.listen == 0;
             self.scope = Some(sc);
             if back {
                 self.scope_point();
             }
-            return;
+            return None;
         }
         self.bcast_audio(now, false); // the broadcast's 2 s return after a hold (BCR-24)
         if self.sweep_hold.held(now) {
             self.scope = Some(sc);
-            return; // SCOPE-14: the UI first
+            return None; // SCOPE-14: the UI first
         }
         if sc.look > 0 {
             // MODE-5: the strip on its slot's own frequency: a carrier there holds the sweep.
@@ -161,7 +181,7 @@ impl Radio {
             if back {
                 self.scope_point();
             }
-            return;
+            return None;
         }
         let i = sc.i as usize;
         let level = if Self::scope_freq(&sc, sc.i).is_some() {
@@ -170,21 +190,52 @@ impl Radio {
         } else {
             0
         };
-        let bar = if level != 0 && sc.last[i] != 0 { ((level as u16 + sc.last[i] as u16) / 2) as u8 } else { level };
-        sc.last[i] = level;
-        if let ModeLive::Scope { bars, listen, open, .. } = &mut self.live.mode {
-            bars[i] = bar;
-            (*listen, *open) = (0, false);
+        // SCOPE-10: a confirmation reads the same point again (its bar stays as the first reading drew it); a new
+        // reading is drawn, judged against the point's last sweep and the point before it.
+        let seen = if sc.trig.confirming(sc.i) {
+            sc.last[i] = level;
+            sc.trig.point(sc.i, level, 0, 0)
+        } else {
+            let (prev, before) = (sc.last[i], if i > 0 { sc.last[i - 1] } else { 0 });
+            let bar = if level != 0 && prev != 0 { ((level as u16 + prev as u16) / 2) as u8 } else { level };
+            sc.last[i] = level;
+            if let ModeLive::Scope { bars, listen, open, .. } = &mut self.live.mode {
+                bars[i] = bar;
+                (*listen, *open) = (false, false);
+            }
+            sc.trig.point(sc.i, level, prev, before)
+        };
+        let mut listen = None;
+        match seen {
+            Seen::Again => {
+                self.scope = Some(sc);
+                return None; // the chip stays where it is for the next reading
+            }
+            Seen::Fire => {
+                self.scope_fired = (self.scope_fired.0.wrapping_add(1), sc.i);
+                if let ModeLive::Scope { trig, at, .. } = &mut self.live.mode {
+                    (*trig, *at) = self.scope_fired;
+                }
+                let f = Self::scope_freq(&sc, sc.i);
+                log(b"scope trigger at ", f.unwrap_or(0));
+                listen = f.filter(|_| self.scope_trig.1 == MONITOR).map(|f| (f, self.scope_trig.2));
+            }
+            Seen::Next => {}
         }
         sc.i += 1;
         if sc.i >= sc.n {
             sc.i = 0;
             sc.sweeps = sc.sweeps.wrapping_add(1);
-            if let ModeLive::Scope { sweeps, .. } = &mut self.live.mode {
+            if let ModeLive::Scope { sweeps, bars, .. } = &mut self.live.mode {
                 *sweeps = sc.sweeps;
+                sc.trig.swept(&bars[..sc.n as usize]); // SCOPE-10: the floor the line stands on
             }
             log(b"scope sweep ms ", now.wrapping_sub(sc.started));
             sc.started = now;
+        }
+        if listen.is_some() {
+            self.scope = Some(sc);
+            return listen; // the sweep goes on from the next point afterwards
         }
         if let Some(s) = sc.home {
             sc.since += 1;
@@ -198,10 +249,24 @@ impl Radio {
                 let mut bk = self.chip(chip);
                 bk.set_freq(w * 10);
                 bk.rx_on();
-                return;
+                return None;
             }
         }
         self.scope = Some(sc);
         self.scope_point();
+        None
+    }
+
+    /// The scope's tick and, when the trigger confirmed a signal for Monitor (SCOPE-10), its listen there at once,
+    /// with the scope's mode: the same set-up as SIDE1's (SCOPE-11), then the hold by the level.
+    pub(super) async fn scope_step(&mut self, now: u32) {
+        let Some((f, mode)) = self.scope_tick(now) else { return };
+        self.scope_listen(f, mode).await;
+        if let Some(sc) = self.scope.as_mut() {
+            sc.trig.listen(now_ms() as u32);
+        }
+        if let ModeLive::Scope { listen, .. } = &mut self.live.mode {
+            *listen = true;
+        }
     }
 }

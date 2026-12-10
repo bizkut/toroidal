@@ -234,7 +234,9 @@ fn dictionary_is_small() {
 /// local sound like the key beeps, played once at power-on before anything can key, so it joins them; it is the Radio
 /// task's (not the UI's boot path's) because that task owns the speaker amp, which its tick switches every pass.
 /// TONE-21: the talk permit (`permit_play`) is a local sound too: DAC1 to the speaker with PC12 low, keyed with the
-/// BK4829's microphone off; `tone::start`/`stop` leave DAC channel 2 (the PA drive) as it is (TX-26.1).
+/// BK4829's microphone off; `tone::start`/`stop` leave DAC channel 2 (the PA drive) as it is (TX-26.1). CW-2: the CW
+/// keyer's practice sidetone is a local sound too (DAC1 to the speaker, nothing keyed): `sidetone_tone`,
+/// `sidetone_key`, `sidetone_down` and `keyer_shutdown` (its keyed sidetone on air is the BK4829's).
 #[test]
 fn tones_never_use_the_dac() {
     only(files_using("firmware/src", "tone::"), &["firmware/src/board.rs", "firmware/src/bringup.rs", "firmware/src/hal/clock.rs", "firmware/src/hal/audio.rs", RADIO], "the DAC tone");
@@ -258,8 +260,11 @@ fn tones_never_use_the_dac() {
         let ans = at + radio[at..].find("DebugAns::Dac").expect("its answer");
         (at, ans + radio[ans..].find('\n').expect("the answer's line"))
     };
-    let inside = |i: usize| [beep, chime, boot, permit, dac].iter().any(|s| i > s.0 && i < s.1);
-    assert!(uses.iter().all(|&i| inside(i)), "only the beep, the chime and end tone, the boot sound, the talk permit and the bench's dac use the DAC tone");
+    // CW-2: the keyer's practice sidetone
+    let (side_tone, side_key) = (span("fn sidetone_tone"), span("fn sidetone_key"));
+    let (side_down, side_off) = (span("async fn sidetone_down"), span("fn keyer_shutdown"));
+    let inside = |i: usize| [beep, chime, boot, permit, dac, side_tone, side_key, side_down, side_off].iter().any(|s| i > s.0 && i < s.1);
+    assert!(uses.iter().all(|&i| inside(i)), "only the beep, the chime and end tone, the boot sound, the talk permit, the CW keyer's practice sidetone and the bench's dac use the DAC tone");
 }
 
 /// BCR-14: PA7/PC5, the SI4732's input switch, are set only by the Radio task's path state.

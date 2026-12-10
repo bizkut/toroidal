@@ -9,7 +9,7 @@ fn fm_live(t: &mut T, rt: &[u8], ps: &[u8; 8]) {
     let mut r = [0u8; 64];
     r[..rt.len()].copy_from_slice(rt);
     let f = t.app.fm_freq();
-    t.live.mode = ModeLive::Fm { freq: f, ps: *ps, rt: r, rssi: 45, snr: 22, stereo: true, pty: 0, heard: true };
+    t.live.mode = ModeLive::Fm { freq: f, ps: *ps, rt: r, rssi: 45, snr: 22, stereo: true, pty: 0, heard: true, diag: Default::default() };
     t.wait(200);
 }
 

@@ -48,10 +48,13 @@ macro_rules! redraw_box {
 
 pub mod acars;
 pub mod dstar;
+pub mod sonde;
+pub mod cw;
 pub mod activity;
 pub mod advanced;
 pub mod alert;
 pub mod aprs;
+pub mod radar;
 pub mod contacts;
 pub mod browse;
 pub mod chedit;
@@ -195,6 +198,10 @@ pub enum Screen {
     Acars(acars::Acars),
     /// D-STAR stations heard (DSTAR-4, on trial).
     Dstar(dstar::Dstar),
+    /// Radiosondes heard (SONDE-5, on trial).
+    Sonde(sonde::Sonde),
+    /// The CW keyer (CW-1).
+    Cw(cw::Cw),
 }
 
 /// Runs `$e` with `$s` bound to the screen's state: the one place that lists every variant.
@@ -261,6 +268,8 @@ macro_rules! each {
             Screen::Sstv($s) => $e,
             Screen::Acars($s) => $e,
             Screen::Dstar($s) => $e,
+            Screen::Sonde($s) => $e,
+            Screen::Cw($s) => $e,
         }
     };
 }

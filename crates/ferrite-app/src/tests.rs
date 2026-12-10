@@ -180,8 +180,10 @@ fn ram_is_small() {
     // to 2440; the active channel's place on home, found once, not per frame (HOME-19: 12 bytes), 16 with padding,
     // to 2456; the channel last used in the 8 most recent zones (CHAN-11.1: 6 bytes each), to 2504; the inbox's
     // pages counted once per data version (INBOX-6.2: 8 bytes), to 2512; the APRS settings' 70 cm frequency
-    // (APRS-15.4: 2 bytes) and smart beaconing's preset and values (APRS-24.2: 8 bytes), 16 with padding, to 2528
-    assert!(n <= 2528, "App is {n} bytes");
+    // (APRS-15.4: 2 bytes) and smart beaconing's preset and values (APRS-24.2: 8 bytes), 16 with padding, to 2528;
+    // the band scope trigger's settings as last sent (SCOPE-10: 1 byte) and the receive diagnostics' reads asked for
+    // (DIAG-3: 1 byte), 8 with padding, to 2536
+    assert!(n <= 2536, "App is {n} bytes");
     let s = core::mem::size_of::<crate::settings::Settings>();
     std::println!("Settings: {s} bytes");
     assert!(s <= 512, "Settings is {s} bytes");
@@ -726,7 +728,7 @@ fn every_destination_draws() {
         }
     }
     let ids: std::collections::BTreeSet<_> = ALL.iter().map(|d| d.info().2).collect();
-    assert_eq!(ids.len(), 71, "one inventory ID per destination ((B27 D-STAR: DSTAR-1; P1 talk permit: TONE-21; B26 ACARS: decision 454; B25 SSTV: decision 403; B11 FM broadcast: decision 352; groups and lists share D3; B16 weather radio removed: decision 63; C7 sensor reader: decision 75; D18-D20 approvals: decision 104; C5a contacts: decision 226; C3a sent beacons: APRS-53; C3b traffic: APRS-59; C19 FM presets: decision 258; D25 finish the update: decision 333; B22 satellites: chapter 28a; A16b auto reply: APRS-57; A16c smart beacon: APRS-24.2)");
+    assert_eq!(ids.len(), 74, "one inventory ID per destination ((B29 CW keyer: CW-1; D26 receive diagnostics: DIAG-1; B28 Radiosondes: SONDE-1; B27 D-STAR: DSTAR-1; P1 talk permit: TONE-21; B26 ACARS: decision 454; B25 SSTV: decision 403; B11 FM broadcast: decision 352; groups and lists share D3; B16 weather radio removed: decision 63; C7 sensor reader: decision 75; D18-D20 approvals: decision 104; C5a contacts: decision 226; C3a sent beacons: APRS-53; C3b traffic: APRS-59; C19 FM presets: decision 258; D25 finish the update: decision 333; B22 satellites: chapter 28a; A16b auto reply: APRS-57; A16c smart beacon: APRS-24.2)");
 }
 
 mod group_a;
@@ -1144,6 +1146,10 @@ mod sat;
 mod acars;
 /// D-STAR's screen (DSTAR-1 to DSTAR-4, on trial).
 mod dstar;
+/// The CW keyer's screen (CW-1 to CW-7).
+mod cw;
+/// The Radiosondes screen (SONDE-1 to SONDE-5, on trial).
+mod sonde;
 /// PTT during an SSTV picture going out (SSTV-5.6, TX-24.2).
 mod sstv_ptt;
 /// Power on reopens the tool open at power off (BOOT-19).
@@ -1336,7 +1342,8 @@ fn night_red_is_red_or_black() {
     }
 }
 
-/// KEY-19: ◀▶ do what the knob does on screens that don't give them a job of their own; the ones that do keep it.
+/// KEY-19: ◀▶ do what the knob does on screens that don't give them a job of their own; the ones that do keep it
+/// (the APRS heard list's turn it to the radar, RADAR-1).
 #[test]
 fn arrows_are_the_knob() {
     use crate::screens::nav::Dest;
@@ -1348,7 +1355,6 @@ fn arrows_are_the_knob() {
         Dest::Group(1),
         Dest::Sub(9, 1),
         Dest::Status,
-        Dest::AprsHeard,
     ];
     for d in dests {
         for (key, step) in [(Key::Right, 1i8), (Key::Left, -1)] {

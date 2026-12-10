@@ -22,12 +22,18 @@ fn sc(t: &T) -> Scope {
 
 /// A sweep: noise at 40 with a peak of `peak` on bar `at`, sweep number `sweeps`.
 fn sweep(t: &mut T, at: usize, peak: u8, sweeps: u8, open: bool) {
+    sweep_trig(t, at, peak, sweeps, open, false, 0);
+}
+
+/// [`sweep`] with the Radio task's trigger report (SCOPE-10): on one frequency (`listen`), and its signals so far
+/// (`trig`), the last on bar `at`.
+fn sweep_trig(t: &mut T, at: usize, peak: u8, sweeps: u8, open: bool, listen: bool, trig: u8) {
     let n = scope::bars_n(&t.app);
     let mut bars = [0u8; SCOPE_BARS];
     bars[..n].fill(40);
     bars[at] = peak;
     let c = t.app.radio.centre;
-    t.live.mode = ModeLive::Scope { centre: c, bars, n: n as u8, sweeps, listen: 0, open };
+    t.live.mode = ModeLive::Scope { centre: c, bars, n: n as u8, sweeps, listen, open, trig, at: at as u8 };
     t.wait(100);
 }
 
@@ -72,38 +78,51 @@ fn recentre_while_listening() {
     assert!(t.cmds().iter().any(|c| matches!(c, RadioCmd::ScopeListen { freq: 0, .. })), "listening off");
 }
 
-/// SCOPE-10: the trigger set to listen: three sweeps over the line listen to the peak (BACK stops, in the
-/// hints); its squelch closing after it was heard sweeps again.
+/// SCOPE-10 (this build's change): the trigger set to listen: the Radio task found a signal over the line and
+/// listens there (its report says so): the screen shows the listen on that bar (BACK in the hints), held while the
+/// Radio task holds it, open or not, and sweeping again once it sweeps on. (Was: three sweeps with the strongest bar
+/// over the line, then until its squelch closed; that timing is the Radio task's now, `ferrite_core::scopetrig`.)
 #[test]
-fn trigger_listens() {
+fn scope_10_trigger_listens() {
     let mut t = open();
     t.app.set.scope_trig = 1;
     t.hold(Key::Digit(2)); // the trigger line low
-    for k in 1..=3 {
-        sweep(&mut t, 7, 120, k, false);
-    }
-    assert_eq!(sc(&t).listen, 3, "{:?}", sc(&t));
+    sweep_trig(&mut t, 7, 120, 1, false, false, 0);
+    assert_eq!(sc(&t).listen, 0);
+    sweep_trig(&mut t, 7, 120, 1, false, true, 1);
+    assert_eq!((sc(&t).listen, sc(&t).at), (3, 7), "{:?}", sc(&t));
     t.reads("hints \"PTT\" \"Talk\" \"BACK\" \"Stop\" \"OK\" \"Go\"");
     t.shows("60 bars \u{b7} 25k \u{b7} 10.0 ms \u{b7} Mon"); // the trigger named in the info line, all of it shown
     t.hides("Monitor");
-    assert!(t.px(50, 162, ferrite_ui::gfx::RED) > 0, "the trigger line and the bar over it red");
-    sweep(&mut t, 7, 120, 4, true);
-    assert!(sc(&t).heard);
-    sweep(&mut t, 7, 120, 5, false);
-    assert_eq!(sc(&t).listen, 0, "it went quiet: sweeping again");
+    assert!(t.px(50, 162, ferrite_ui::gfx::RED) > 0, "the trigger line red");
+    sweep_trig(&mut t, 7, 120, 1, true, true, 1);
+    t.shows("Signal \u{b7} PTT talks here");
+    sweep_trig(&mut t, 7, 120, 1, false, true, 1);
+    assert_eq!(sc(&t).listen, 3, "the squelch closing doesn't end it: the level's hold does");
+    sweep_trig(&mut t, 7, 120, 2, false, false, 1);
+    assert_eq!(sc(&t).listen, 0, "the Radio task swept on: sweeping again");
 }
 
-/// SCOPE-10: the trigger set to log says so in a toast.
+/// SCOPE-10: the trigger set to log says so in a toast, once for each signal the Radio task finds (not once a
+/// sweep), and the sweep goes on.
 #[test]
-fn trigger_logs() {
+fn scope_10_trigger_logs_once_per_signal() {
     let mut t = open();
     t.app.set.scope_trig = 2;
     t.hold(Key::Digit(2));
-    for k in 1..=3 {
-        sweep(&mut t, 7, 120, k, false);
-    }
-    assert!(t.toast().starts_with("Over the line / "), "{}", t.toast());
+    sweep_trig(&mut t, 7, 120, 1, false, false, 3);
+    assert_eq!(t.toast(), "", "signals found before the screen opened aren't news");
+    sweep_trig(&mut t, 7, 120, 2, false, false, 4);
+    let f = scope::bar_freq(t.app.radio.centre, scope::step_of(&t.app), scope::bars_n(&t.app), 7);
+    assert_eq!(t.toast(), std::format!("Over the line / {}", String::from_utf8_lossy(ferrite_ui::widgets::freq3(f).as_bytes())));
     assert_eq!(sc(&t).listen, 0);
+    t.wait(3_500);
+    for k in 3..8 {
+        sweep_trig(&mut t, 7, 120, k, false, false, 4);
+    }
+    assert_eq!(t.toast(), "", "the same signal, sweep after sweep: no more");
+    sweep_trig(&mut t, 7, 120, 9, false, false, 5);
+    assert!(t.toast().starts_with("Over the line / "), "the next signal: {}", t.toast());
 }
 
 /// SCOPE-6, SCOPE-6.2: on out of the box; each sweep paints one 3 px row of the levels' colours in the band

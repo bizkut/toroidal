@@ -200,6 +200,17 @@ fn heard_list_fields() {
     assert!(t.contains("ago") || t.contains(" min") || t.contains(" s"), "ages shown:\n{t}");
 }
 
+/// The APRS radar (RADAR-1 to RADAR-4): ▶ from the heard list; the stations in range counted, the farther ones
+/// too; ▼ picks the next farther station, OK opens it, BACK comes back to the radar on it, ◀ returns to the list.
+#[test]
+fn aprs_radar_journey() {
+    let mut r = Radio::new();
+    r.run("menu 0 5 1; press RIGHT; expect screen \"APRS radar\"; expect text \"in range\"; expect text \"10 km\"");
+    r.run("press DOWN; expect text \"VE3JLH\"; press OK; expect screen \"APRS station\"; expect text \"VE3JLH\"");
+    r.run("press BACK; expect screen \"APRS radar\"; expect text \"VE3JLH\"; press #; expect text \"20 km\"");
+    r.run("press LEFT; expect screen \"APRS heard\"; press BACK");
+}
+
 /// KISS is off by default (KISS-1).
 #[test]
 fn kiss_off_by_default() {
@@ -391,4 +402,94 @@ fn quick_mute() {
         assert!(!heard, "muted broadcast heard at {} ms", r.t);
     }
     r.expect_text("Muted");
+}
+
+/// A command that could put anything on the air (CW-2: practice sends none).
+fn cw_transmits(c: &RadioCmd) -> bool {
+    matches!(c, RadioCmd::TxPlan { .. } | RadioCmd::Transmit { .. } | RadioCmd::TransmitData { .. })
+        || matches!(c, RadioCmd::Keyer { flags, .. } if flags & ferrite_core::keyer::AIR != 0)
+}
+
+/// CW-1, CW-4, CW-5: MENU 0 4 7 5 opens the CW keyer in practice; "CQ TEST" keyed on iambic paddles at 20 wpm (each
+/// element's paddle pressed from half a unit before its start) is read back on the screen at the sender's speed;
+/// nothing went on the air (CW-2).
+#[test]
+fn cw_5_keyed_cq_test_is_read_back() {
+    let mut r = Radio::new();
+    for k in [Key::Menu, Key::Digit(0), Key::Digit(4), Key::Digit(7), Key::Digit(5)] {
+        r.press(k);
+    }
+    r.wait(300).expect_text("PRACTICE");
+    r.sim.cmds.clear();
+    let at = r.sim.radio().ms() + 200;
+    r.sim.radio_mut().paddle_text(at, b"CQ TEST", 20, false);
+    r.wait(8000);
+    let text = r.sim.screen_text();
+    assert!(text.contains("CQ TEST"), "{text}");
+    assert!(text.contains("read at 20 wpm"), "{text}");
+    assert_eq!(r.sim.radio().cw_keyups, 0);
+    assert!(!r.sim.cmds.iter().any(cw_transmits), "{:?}", r.sim.cmds);
+}
+
+/// CW-2: practice under a storm of paddle input (both paddles, random presses of 2 to 80 ms for 20 s) never keys
+/// up: no key-up in the fake radio, no transmit command from the App, the transmitter never on.
+#[test]
+fn cw_2_practice_storm_never_keys_up() {
+    let mut r = Radio::new();
+    for k in [Key::Menu, Key::Digit(0), Key::Digit(4), Key::Digit(7), Key::Digit(5)] {
+        r.press(k);
+    }
+    r.wait(300).expect_text("PRACTICE");
+    r.sim.cmds.clear();
+    let mut t = r.sim.radio().ms() + 50;
+    let mut seed = 7u32;
+    let mut rnd = |n: u32| {
+        seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        (seed >> 8) % n
+    };
+    let end = t + 20_000;
+    while t < end {
+        let len = 2 + rnd(78);
+        let (a, b) = match rnd(3) {
+            0 => (true, false),
+            1 => (false, true),
+            _ => (true, true),
+        };
+        r.sim.radio_mut().paddles.push((t, t + len, a, b));
+        t += len + rnd(40);
+    }
+    for _ in 0..210 {
+        r.wait(100);
+        assert!(!r.sim.radio().live.tx.keyed, "keyed at {} ms", r.t);
+    }
+    assert_eq!(r.sim.radio().cw_keyups, 0);
+    assert!(!r.sim.cmds.iter().any(cw_transmits), "{:?}", r.sim.cmds);
+}
+
+/// CW-6: armed with #, the first element keys up, the carrier drops after the hang time; keyed again, leaving the
+/// screen drops it at once (a cut, not the hang).
+#[test]
+fn cw_6_on_air_keys_hangs_and_leaving_cuts() {
+    let mut r = Radio::new();
+    for k in [Key::Menu, Key::Digit(0), Key::Digit(4), Key::Digit(7), Key::Digit(5)] {
+        r.press(k);
+    }
+    r.wait(300).press(Key::Hash);
+    r.wait(300).expect_text("ON AIR");
+    let at = r.sim.radio().ms() + 100;
+    r.sim.radio_mut().paddle_text(at, b"E", 20, false);
+    r.wait(400);
+    assert!(r.sim.radio().live.tx.keyed, "keyed by the first element");
+    assert_eq!(r.sim.radio().cw_keyups, 1);
+    r.wait(1500);
+    assert!(!r.sim.radio().live.tx.keyed, "unkeyed after the hang");
+    assert_eq!(r.sim.radio().cw_keyups, 1);
+    // a long dah held: keyed, then BACK
+    let at = r.sim.radio().ms() + 100;
+    r.sim.radio_mut().paddles.push((at, at + 10_000, false, true));
+    r.wait(500);
+    assert!(r.sim.radio().live.tx.keyed);
+    r.press(Key::Exit);
+    assert!(!r.sim.radio().live.tx.keyed, "cut at once on leaving");
+    assert_eq!(r.sim.radio().cw_keyups, 2);
 }

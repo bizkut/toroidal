@@ -57,7 +57,7 @@ pub const AUTO_HOLD_S: u16 = 60;
 pub struct Needs {
     /// (a) APRS mode on with position beacons (any beacon mode, or a beacon after voice) and no fixed position (GPS-3).
     pub aprs: bool,
-    /// (b) A GPS screen open: position, satellites, waypoints, go to a waypoint.
+    /// (b) A GPS screen open: position, satellites, waypoints, go to a waypoint; the APRS radar (RADAR-8).
     pub screen: bool,
     /// (c) The arrival alarm armed on the waypoint being gone to (a stored waypoint alone is not a need).
     pub alarm: bool,
@@ -80,7 +80,7 @@ pub fn needs(app: &crate::App, alarm: bool, phone_send: bool) -> Needs {
     Needs {
         // decision 442: the fixed position stands in; decision 549: so does a phone position beacons may send
         aprs: app.aprs_positions() && (c.mode() != 0 || c.after_voice) && !set.fixed_on && !phone_send,
-        screen: matches!(app.screen(), crate::Screen::Gps(_)),
+        screen: matches!(app.screen(), crate::Screen::Gps(_)) || crate::screens::radar::BUILT && matches!(app.screen(), crate::Screen::Aprs(a) if a.radar != 0 && !a.station),
         alarm,
         clock: set.clock_gps,
         sat: app.sat_open() && !set.fixed_on,

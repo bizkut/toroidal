@@ -1,0 +1,19 @@
+[package]
+name = "usonde"
+version = "0.1.0"
+edition = "2021"
+license.workspace = true
+readme = "README.md"
+repository.workspace = true
+description = "Weather radiosonde receiver for microcontrollers: Vaisala RS41 and Graw DFM from FM discriminator audio; serial, time, position, velocity, temperature, humidity, pressure; no_std, no alloc"
+keywords = ["radiosonde", "rs41", "dfm", "ham-radio", "no-std"]
+categories = ["embedded", "no-std"]
+
+[dependencies]
+ufx25 = { path = "../ufx25", version = "0.1" } # gf: the GF(2^8) tables, shared with FX.25 (same field)
+
+[dev-dependencies]
+ferrite-fuzzkit.workspace = true # testdata_file: where the test data is
+
+[lints]
+workspace = true

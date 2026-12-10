@@ -25,6 +25,8 @@ pub enum Decoder {
     Acars(crate::acarsrx::Demod),
     /// D-STAR (DSTAR-3), while the D-STAR screen is open and the radio tuned for it.
     Dstar(crate::dstar::Rx),
+    /// Radiosondes (SONDE-3), while their screen is open and the radio tuned for it.
+    Sonde(crate::sonde::Rx),
 }
 
 /// A screen that takes the slot while it's open, the other decoders waiting (SSTV-1, ACARS-11, DSTAR-3).
@@ -34,6 +36,7 @@ pub enum Claim {
     Sstv,
     Acars,
     Dstar,
+    Sonde,
 }
 
 /// What a decoder found, handed to the event bus.
@@ -53,6 +56,9 @@ pub enum Found<'a> {
     Acars(&'a [u8]),
     /// DSTAR-3: a transmission's start, header, message or end.
     Dstar(crate::dstar::Heard),
+    /// SONDE-3: a sonde's report, or its signal. By reference: at 64 bytes it would be the largest thing found,
+    /// and every decoder's path through the DSP task would carry it on the stack.
+    Sonde(&'a crate::sonde::Heard),
 }
 
 /// The SSTV decoder's lines, to the slot's caller.
@@ -98,6 +104,7 @@ impl Decoder {
             Decoder::Sstv(_) => Claim::Sstv,
             Decoder::Acars(_) => Claim::Acars,
             Decoder::Dstar(_) => Claim::Dstar,
+            Decoder::Sonde(_) => Claim::Sonde,
             _ => Claim::None,
         }
     }
@@ -117,6 +124,7 @@ impl Decoder {
             (Claim::Sstv, _) => set_sstv(self),
             (Claim::Acars, _) => set_acars(self),
             (Claim::Dstar, _) => set_dstar(self),
+            (Claim::Sonde, _) => set_sonde(self),
             (Claim::None, DecoderKind::Off) => {}
             (Claim::None, DecoderKind::Afsk) => set_afsk(self),
             (Claim::None, DecoderKind::Dsc) => set_dsc(self),
@@ -151,6 +159,7 @@ impl Decoder {
             Decoder::Sstv(d) => push_sstv(d, block, &mut found),
             Decoder::Acars(d) => push_acars(d, block, &mut found),
             Decoder::Dstar(d) => push_dstar(d, block, &mut found),
+            Decoder::Sonde(d) => push_sonde(d, block, &mut found),
         }
     }
 }
@@ -168,6 +177,11 @@ fn set_acars(d: &mut Decoder) {
 #[inline(never)]
 fn set_dstar(d: &mut Decoder) {
     *d = Decoder::Dstar(crate::dstar::Rx::new(RATE_HZ));
+}
+
+#[inline(never)]
+fn set_sonde(d: &mut Decoder) {
+    *d = Decoder::Sonde(crate::sonde::Rx::new(RATE_HZ));
 }
 
 #[inline(never)]
@@ -212,6 +226,11 @@ fn push_acars<F: FnMut(Found)>(d: &mut crate::acarsrx::Demod, block: &[i16], fou
 #[inline(never)]
 fn push_dstar<F: FnMut(Found)>(d: &mut crate::dstar::Rx, block: &[i16], found: &mut F) {
     block.iter().for_each(|&x| d.push(x, |h| found(Found::Dstar(h))));
+}
+
+#[inline(never)]
+fn push_sonde<F: FnMut(Found)>(d: &mut crate::sonde::Rx, block: &[i16], found: &mut F) {
+    block.iter().for_each(|&x| d.push(x, |h| found(Found::Sonde(&h))));
 }
 
 const _: () = assert!(core::mem::size_of::<Decoder>() <= BUDGET);

@@ -10,6 +10,8 @@ use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 static ACTUAL_HZ: AtomicU32 = AtomicU32::new(0);
 /// What was asked for (hz, level), for a re-time at a speed switch (PWR-24.9).
 static ASKED: AtomicU32 = AtomicU32::new(0);
+/// CW-2: the tone's timer is paused ([`pause`]); a re-time keeps it so.
+static PAUSED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
 /// Level 1-11: peak-to-peak = 2^(level+1) - 1 counts.
 pub fn start(hz: u32, level: u8) {
@@ -21,6 +23,9 @@ pub fn start(hz: u32, level: u8) {
     let trig = hz * 2 * amp; // DAC steps per second
     let clk = clock::tmr_hz(); // TMR6's clock at the current speed (PWR-24.9)
     ASKED.store(hz << 8 | level, Relaxed);
+    if ferrite_core::keyer::BUILT {
+        PAUSED.store(false, Relaxed);
+    }
     let total = ((clk + trig / 2) / trig).max(2);
     let psc = (total - 1) / 65536 + 1; // a prescaler only when the period alone won't fit 16 bits
     let div = ((total + psc / 2) / psc).clamp(2, 65536);
@@ -73,6 +78,17 @@ pub fn playing() -> bool {
 pub(super) fn retime() {
     let a = ASKED.load(Relaxed);
     if a != 0 {
+        let p = ferrite_core::keyer::BUILT && PAUSED.load(Relaxed);
         start(a >> 8, (a & 0xFF) as u8);
+        if p {
+            pause(true);
+        }
     }
+}
+
+/// CW-2 (the CW keyer's sidetone): the tone playing stopped where it is, or going on from there. Only TMR6 stops, so
+/// DAC1 holds the triangle's present level: nothing steps, so nothing clicks, and the next element goes on from it.
+pub fn pause(p: bool) {
+    PAUSED.store(p, Relaxed);
+    wr(TMR6 + TMR_CTRL1, !p as u32);
 }

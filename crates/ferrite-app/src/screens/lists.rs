@@ -543,11 +543,23 @@ pub fn isqrt(v: u64) -> u64 {
 
 // ---- numbers ----
 
-/// Distance in metres and bearing in degrees from a to b (flat-earth: within 0.5 % to a few hundred km).
+/// Distance in metres and bearing in degrees from a to b (flat-earth: within 0.5 % to a few hundred km). Across the
+/// date line the shorter way round counts (RADAR-2: 179.99 E to 179.99 W is 2 km east, not 40 000 km west). Near a
+/// pole the east-west scale is the midpoint's colatitude in radians, so nothing there blows up (RADAR-2: a tenth of
+/// a degree's cosine was off by 40 times at 89.99 degrees; east-west distances so close to a pole stay approximate).
 pub fn dist_bearing(a: Pos, b: Pos) -> (u32, u16) {
-    let mid = ((a.lat as i64 + b.lat as i64) / 2 / 1_000_000) as i32; // tenths of a degree
+    let mid = ((a.lat as i64 + b.lat as i64) / 2) as i32; // 1e7 degrees
+    let colat = 900_000_000i32.saturating_sub(mid.saturating_abs());
+    // the east-west scale x 65536: cos(mid), within 5 degrees of a pole sin(colatitude) as the angle in radians
+    let cos = if colat < 50_000_000 { colat / 10_000 * 1_144 / 1_000 } else { cos10(mid / 1_000_000) * 16 };
+    let mut dlon = b.lon as i64 - a.lon as i64;
+    if dlon > 1_800_000_000 {
+        dlon -= 3_600_000_000;
+    } else if dlon < -1_800_000_000 {
+        dlon += 3_600_000_000;
+    }
     let dy = (b.lat as i64 - a.lat as i64).clamp(-2_000_000_000, 2_000_000_000);
-    let dx = ((b.lon as i64 - a.lon as i64) * cos10(mid) as i64 / 4096).clamp(-2_000_000_000, 2_000_000_000);
+    let dx = dlon * cos as i64 / 65_536;
     let d = isqrt((dx * dx) as u64 + (dy * dy) as u64);
     let m = (d * 111_195 / 10_000_000) as u32;
     (m, atan2_deg(dx, dy))

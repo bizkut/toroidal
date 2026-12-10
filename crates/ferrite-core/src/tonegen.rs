@@ -70,22 +70,13 @@ pub const fn dit_ms(wpm: u16) -> u16 {
     1200 / if wpm == 0 { 1 } else { wpm }
 }
 
-/// Morse for A-Z, 0-9 and / (the callsign's characters), as dits (1) and dahs (3) packed from the low bits: each
-/// element 2 bits (1 dit, 3 dah, 0 end).
+/// A-Z, 0-9 and / (the callsign's characters) from the one Morse table ([`crate::morse`]), as dits (1) and dahs (3)
+/// packed from the low bits: each element 2 bits (1 dit, 3 dah, 0 end). Anything else is skipped, as before.
 fn morse(c: u8) -> u16 {
-    const LETTERS: [&[u8]; 26] = [
-        b".-", b"-...", b"-.-.", b"-..", b".", b"..-.", b"--.", b"....", b"..", b".---", b"-.-", b".-..", b"--",
-        b"-.", b"---", b".--.", b"--.-", b".-.", b"...", b"-", b"..-", b"...-", b".--", b"-..-", b"-.--", b"--..",
-    ];
-    const DIGITS: [&[u8]; 10] =
-        [b"-----", b".----", b"..---", b"...--", b"....-", b".....", b"-....", b"--...", b"---..", b"----."];
-    let pat: &[u8] = match c.to_ascii_uppercase() {
-        b'A'..=b'Z' => LETTERS[(c.to_ascii_uppercase() - b'A') as usize],
-        b'0'..=b'9' => DIGITS[(c - b'0') as usize],
-        b'/' => b"-..-.",
-        _ => return 0,
-    };
-    pat.iter().rev().fold(0, |acc, &e| acc << 2 | if e == b'-' { 3 } else { 1 })
+    if !(c.is_ascii_alphanumeric() || c == b'/') {
+        return 0;
+    }
+    crate::morse::encode(c).map_or(0, |v| crate::morse::elements(v).rev().fold(0, |acc, dah| acc << 2 | if dah { 3 } else { 1 }))
 }
 
 /// The CW keying of `text`: (key down?, ms) steps, gaps included, at `wpm`. Characters CW can't send are

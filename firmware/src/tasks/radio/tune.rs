@@ -188,6 +188,9 @@ impl Radio {
             acars::ACARS_TUNED => SlotRx { freq: f, am: true, narrow: true, ..SlotRx::DEFAULT },
             // DSTAR-2: narrow FM (D-STAR's GMSK is 6 kHz wide), with the data set-up below.
             dstar::DSTAR_TUNED => SlotRx { freq: f, narrow: true, ..SlotRx::DEFAULT },
+            // SONDE-2: narrow FM (an RS41 is 4800 bit/s at 2.4 kHz deviation; the reference chain uses 12 kHz), the
+            // data set-up too.
+            sonde::SONDE_TUNED => SlotRx { freq: f, narrow: true, ..SlotRx::DEFAULT },
             // HF mode on chip 1 (18-64 MHz): AM is the mode's own (Param::Mode 2); FM otherwise.
             _ => SlotRx { freq: f, am: self.hf.is_some_and(|h| h.mode == 2), ..SlotRx::DEFAULT },
         };
@@ -195,7 +198,7 @@ impl Radio {
         // CAL-12: the chip tunes the word with the factory crystal trim; everything else keeps `f`.
         // APRS-55: the APRS slot's FM receive gets the data set-up; any other tune puts the voice one back.
         // DSTAR-2: D-STAR's too (the bits are the discriminator's level: no high-pass, no de-emphasis).
-        let data = ((s as usize) < SLOTS && self.aprs_slots & 1 << s != 0 || s == dstar::DSTAR_TUNED) && !slot.am;
+        let data = ((s as usize) < SLOTS && self.aprs_slots & 1 << s != 0 || s == dstar::DSTAR_TUNED || s == sonde::SONDE_TUNED) && !slot.am;
         // SND-15: a slot's voice FM takes 0 8 8 8 and 0 8 8 9 (the chip keeps the high-pass in with a receive tone,
         // `radio_chip::rx_af`)
         let voice_off = self.voice_rx_off(s);

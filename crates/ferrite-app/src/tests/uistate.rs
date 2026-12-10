@@ -357,7 +357,7 @@ fn scope_line_counts_the_sweep() {
     let mut bars = [0u8; ferrite_core::msg::SCOPE_BARS];
     bars[1] = 30;
     bars[2] = 12;
-    t.live.mode = ModeLive::Scope { centre: t.app.radio.centre, bars, n: 4, sweeps: 2, listen: 0, open: false };
+    t.live.mode = ModeLive::Scope { centre: t.app.radio.centre, bars, n: 4, sweeps: 2, listen: false, open: false, trig: 0, at: 0 };
     let l = find(&ui(&t), "scope centre=").to_owned();
     assert!(l.contains(" swept=4 blank=2 sweeps=2"), "{l}");
 }
@@ -474,7 +474,7 @@ fn broadcast_card_and_report() {
     t.wait(100);
     let mut rt = [0u8; 64];
     rt[..9].copy_from_slice(b"Some text");
-    t.live.mode = ModeLive::Fm { freq: 10_050, ps: *b"STATION ", rt, rssi: 40, snr: 20, stereo: true, pty: 0, heard: false };
+    t.live.mode = ModeLive::Fm { freq: 10_050, ps: *b"STATION ", rt, rssi: 40, snr: 20, stereo: true, pty: 0, heard: false, diag: Default::default() };
     let v = ui(&t);
     assert!(find(&v, "card B").ends_with(" kind=broadcast"), "{v:#?}");
     let b = find(&v, "bcast B");

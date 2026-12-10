@@ -144,3 +144,21 @@ def end_tone_is_a_transmit_setting(t):
     u = t.keys("MENU 0 8 4")
     t.eq((u.title, u.sel and u.sel["name"], u.sel and u.sel["value"]), ("Transmit", "End tone", value),
          "MENU 0 8 4 reaches it")
+
+
+@test("SONDE-1", "SONDE-2", pages=("Sonde", "Group"))
+def radiosondes_listen_and_leave(t):
+    """MENU 0 4 6: the Radiosondes screen; the radio's sondes mode runs while it is open (mode=sonde), the knob
+    tunes (the hint says so) and the slots stay as they were; BACK leaves and the mode stops with it."""
+    before = [t.slot(L) for L in "AB"]
+    u = t.keys("MENU 0 4 6")
+    t.eq(u.id, "Sonde", "MENU 0 4 6")
+    t.eq(u.hint("Knob"), "Tune", "the knob tunes")
+    u = t.ui(0.3)
+    t.eq(u.state["mode"], "sonde", "listening for sondes")
+    u = t.keys("UP")
+    t.eq(u.id, "Sonde", "UP tunes, on the screen")
+    u = t.keys("BACK")
+    t.check(u.id != "Sonde", "BACK leaves", u.id)
+    t.eq(t.ui(0.3).state["mode"], "off", "the mode stopped")
+    t.eq([t.slot(L) for L in "AB"], before, "slots A and B unchanged")

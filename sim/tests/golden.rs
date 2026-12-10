@@ -266,6 +266,25 @@ fn quick_mute_matches_its_goldens() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// DIAG-2: the receive diagnostics page (MENU 0 9 9 5) on slot A with its squelch closed, then open (the fake's
+/// carrier on A: 6-9 s of every 10): the same nine rows, the readings and the reason in place.
+#[test]
+fn rx_diag_matches_its_goldens() {
+    let page = jump_names().position(|n| n.ends_with("Receive diagnostics")).expect("the page in the jump list");
+    let mut r = Radio::new();
+    r.sim.jump(page);
+    r.wait(1000);
+    let mut failures = Vec::new();
+    assert!(!r.sim.radio().live.slots[0].squelch_open, "A starts closed");
+    failures.extend(check("rx-diag-closed", &r.sim.screen_rgb()));
+    while !r.sim.radio().live.slots[0].squelch_open {
+        r.wait(20);
+    }
+    r.wait(1000);
+    failures.extend(check("rx-diag-open", &r.sim.screen_rgb()));
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// HOME-17: the quick menu over home (hold *), in dark and in night red (PTT B in the menu turns it on).
 #[test]
 fn quick_menu_matches_its_goldens() {
@@ -481,5 +500,84 @@ fn dstar_playing_matches_its_golden() {
     r.sim.app().dstar_heard(r.sim.store(), &ferrite_core::dstar::Heard::Play { frames });
     r.wait(500);
     let failures: Vec<String> = check("dstar-playing", &r.sim.screen_rgb()).into_iter().collect();
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// SONDE-5: the Radiosondes page while the sample RS41-SGP is received (a frame just heard: "now"), then the
+/// DFM-09 whose serial hasn't come, picked with ▶.
+#[test]
+fn sonde_matches_its_goldens() {
+    use core::num::{NonZeroU32, NonZeroU8};
+    use ferrite_core::keys::Key;
+    use ferrite_core::sonde::usonde::{Gps, Pos, Report, Sonde, Time, Weather};
+    let at = jump_names().position(|n| n.ends_with("Radiosondes")).expect("Radiosondes in the jump list");
+    let mut r = Radio::new();
+    r.sim.jump(at);
+    r.wait(500);
+    let report = Report {
+        sonde: Sonde::Rs41 { serial: *b"S3450125" },
+        frame: 4_530,
+        // a second after the test radio's clock (SONDE-4: hours from it, the report would be dropped)
+        time: Some(Time { unix: NonZeroU32::new(1_791_400_001).unwrap(), ms: 0 }),
+        gps: Gps::Fix,
+        pos: Some(Pos { lat: 456_160_900, lon: -754_309_000, alt: 1_806_200, speed: 1_310, course: 6_620, climb: 498, sats: NonZeroU8::new(10) }),
+        weather: Weather { temp: Some(-5_712), humidity: Some(1_180), pressure: NonZeroU32::new(7_160) },
+        corrected: 0,
+    };
+    r.sim.app().sonde_heard(r.sim.store(), &ferrite_core::sonde::Heard::Report(report));
+    r.wait(500);
+    let mut failures: Vec<String> = check("sonde-receiving", &r.sim.screen_rgb()).into_iter().collect();
+    r.press(Key::Right);
+    r.wait(500);
+    failures.extend(check("sonde-dfm-page", &r.sim.screen_rgb()));
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// RADAR-2 to RADAR-6: the APRS radar, ▶ from the heard list: as it first opens (10 km, the list's newest station
+/// picked); busy at 50 km with VE3JLH picked; empty (the heard list cleared); with no position of its own (GPS off,
+/// no fixed position).
+#[test]
+fn radar_matches_its_goldens() {
+    use ferrite_app::chan::ChannelStore;
+    use ferrite_core::keys::Key;
+    let at = jump_names().position(|n| n.ends_with("APRS heard")).expect("APRS heard in the jump list");
+    let mut r = Radio::new();
+    r.sim.jump(at);
+    r.wait(500);
+    r.press(Key::Right);
+    r.wait(1000);
+    let mut failures: Vec<String> = check("radar", &r.sim.screen_rgb()).into_iter().collect();
+    r.press(Key::Hash).press(Key::Hash).press(Key::Down);
+    r.wait(1000);
+    failures.extend(check("radar-busy", &r.sim.screen_rgb()));
+    r.sim.store().data().request(ferrite_app::data::Op::ClearHeard);
+    r.wait(1000);
+    failures.extend(check("radar-empty", &r.sim.screen_rgb()));
+    let mut r = Radio::new();
+    r.sim.app_mut().settings_mut().gps = ferrite_app::settings::GPS_OFF;
+    r.sim.app_mut().settings_mut().fixed_on = false;
+    r.sim.jump(at);
+    r.wait(500);
+    r.press(Key::Right);
+    r.wait(1000);
+    failures.extend(check("radar-no-position", &r.sim.screen_rgb()));
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// CW-5, CW-6: the CW keyer in practice with "CQ TEST" read back, then armed on the air.
+#[test]
+fn cw_matches_its_goldens() {
+    use ferrite_core::keys::Key;
+    let at = jump_names().position(|n| n.ends_with("CW keyer")).expect("CW keyer in the jump list");
+    let mut r = Radio::new();
+    r.sim.jump(at);
+    r.wait(500);
+    let t = r.sim.radio().ms() + 100;
+    r.sim.radio_mut().paddle_text(t, b"CQ TEST", 20, false);
+    r.wait(8000);
+    let mut failures: Vec<String> = check("cw-practice", &r.sim.screen_rgb()).into_iter().collect();
+    r.press(Key::Hash);
+    r.wait(500);
+    failures.extend(check("cw-on-air", &r.sim.screen_rgb()));
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

@@ -54,6 +54,7 @@ impl Radio {
             ModeLive::Fm { rt, .. } => rt,
             _ => [0; 64],
         };
+        let diag = self.live.mode.diag().unwrap_or_default(); // DIAG-5: the diagnostics ride in this report
         self.live.mode = ModeLive::Fm {
             freq: fm.freq,
             ps: fm.rds.ps,
@@ -63,6 +64,7 @@ impl Radio {
             stereo: q.is_some_and(|q| q.stereo),
             pty: fm.rds.pty, // BCR-26.8
             heard: self.si_heard,
+            diag,
         };
     }
 

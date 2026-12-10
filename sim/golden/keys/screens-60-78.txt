@@ -782,3 +782,150 @@ PTT        -> Home | DstarRx(0); TxPlan { tx: 14592000, region: 1, extend: false
 knob +1    -> =
 knob -1    -> =
 
+## 76 B28 Radiosondes
+MENU       -> =
+BACK       -> Home | SondeRx(0); VoxScreen(true)
+UP         -> = | SondeRx(40301000)
+DOWN       -> = | SondeRx(40299000)
+LEFT       -> =
+RIGHT      -> =
+ABC        -> =
+V/M        -> =
+STAR       -> =
+HASH       -> =
+0          -> =
+1          -> =
+2          -> =
+3          -> =
+4          -> =
+5          -> =
+6          -> =
+7          -> =
+8          -> =
+9          -> =
+SIDE1      -> = | Monitor { slot: 0, on: true } | toast "Monitor" "on: tap SIDE1 again"
+SIDE2      -> =
+hold MENU  -> = | toast "No options here" ""
+hold BACK  -> Home | SondeRx(0); VoxScreen(true)
+hold UP    -> = | SondeRx(40301000); SondeRx(40302000); SondeRx(40303000); SondeRx(40304000); SondeRx(40305000)
+hold DOWN  -> = | SondeRx(40299000); SondeRx(40298000); SondeRx(40297000); SondeRx(40296000); SondeRx(40295000)
+hold LEFT  -> =
+hold RIGHT -> =
+hold ABC   -> =
+hold V/M   -> =
+hold STAR  -> =
+hold HASH  -> = | popup "Keypad locked" "* all · 0 all but PTT"
+hold 0     -> =
+hold 1     -> =
+hold 2     -> =
+hold 3     -> =
+hold 4     -> =
+hold 5     -> =
+hold 6     -> =
+hold 7     -> =
+hold 8     -> =
+hold 9     -> =
+hold SIDE1 -> = | Monitor { slot: 0, on: true }; Monitor { slot: 0, on: false }
+hold SIDE2 -> =
+PTT        -> Home | SondeRx(0); TxPlan { tx: 14592000, region: 1, extend: false, confirmed: false }; Transmit { slot: 0, on: true }; Transmit { slot: 0, on: false }; PauseWatch(30); VoxScreen(true)
+knob +1    -> = | SondeRx(40301000)
+knob -1    -> = | SondeRx(40299000)
+
+## 77 D26 Receive diagnostics
+MENU       -> =
+BACK       -> Home | RxDiag(false); VoxScreen(true)
+UP         -> =
+DOWN       -> =
+LEFT       -> =
+RIGHT      -> =
+ABC        -> =
+V/M        -> =
+STAR       -> =
+HASH       -> =
+0          -> =
+1          -> =
+2          -> =
+3          -> =
+4          -> =
+5          -> =
+6          -> =
+7          -> =
+8          -> =
+9          -> =
+SIDE1      -> = | Monitor { slot: 0, on: true } | toast "Monitor" "on: tap SIDE1 again"
+SIDE2      -> =
+hold MENU  -> = | toast "No options here" ""
+hold BACK  -> Home | RxDiag(false); VoxScreen(true)
+hold UP    -> =
+hold DOWN  -> =
+hold LEFT  -> =
+hold RIGHT -> =
+hold ABC   -> =
+hold V/M   -> =
+hold STAR  -> =
+hold HASH  -> = | popup "Keypad locked" "* all · 0 all but PTT"
+hold 0     -> =
+hold 1     -> =
+hold 2     -> =
+hold 3     -> =
+hold 4     -> =
+hold 5     -> =
+hold 6     -> =
+hold 7     -> =
+hold 8     -> =
+hold 9     -> =
+hold SIDE1 -> = | Monitor { slot: 0, on: true }; Monitor { slot: 0, on: false }
+hold SIDE2 -> =
+PTT        -> Home | RxDiag(false); TxPlan { tx: 14592000, region: 1, extend: false, confirmed: false }; Transmit { slot: 0, on: true }; Transmit { slot: 0, on: false }; PauseWatch(30); VoxScreen(true)
+knob +1    -> =
+knob -1    -> =
+
+## 78 B29 CW keyer
+MENU       -> =
+BACK       -> Home | Keyer { wpm: 0, flags: 0, pitch: 0 }; VoxScreen(true)
+UP         -> = | Keyer { wpm: 21, flags: 2, pitch: 700 }
+DOWN       -> = | Keyer { wpm: 19, flags: 2, pitch: 700 }
+LEFT       -> = | Keyer { wpm: 19, flags: 2, pitch: 700 }
+RIGHT      -> = | Keyer { wpm: 21, flags: 2, pitch: 700 }
+ABC        -> =
+V/M        -> =
+STAR       -> =
+HASH       -> = | TxPlan { tx: 14592000, region: 1, extend: false, confirmed: false }; Keyer { wpm: 20, flags: 10, pitch: 700 }
+0          -> =
+1          -> =
+2          -> =
+3          -> =
+4          -> =
+5          -> =
+6          -> =
+7          -> =
+8          -> =
+9          -> =
+SIDE1      -> =
+SIDE2      -> =
+hold MENU  -> = | toast "No options here" ""
+hold BACK  -> Home | Keyer { wpm: 0, flags: 0, pitch: 0 }; VoxScreen(true)
+hold UP    -> = | Keyer { wpm: 21, flags: 2, pitch: 700 }; Keyer { wpm: 22, flags: 2, pitch: 700 }; Keyer { wpm: 23, flags: 2, pitch: 700 }; Keyer { wpm: 24, flags: 2, pitch: 700 }; Keyer { wpm: 25, flags: 2, pitch: 700 }
+hold DOWN  -> = | Keyer { wpm: 19, flags: 2, pitch: 700 }; Keyer { wpm: 18, flags: 2, pitch: 700 }; Keyer { wpm: 17, flags: 2, pitch: 700 }; Keyer { wpm: 16, flags: 2, pitch: 700 }; Keyer { wpm: 15, flags: 2, pitch: 700 }
+hold LEFT  -> = | Keyer { wpm: 19, flags: 2, pitch: 700 }; Keyer { wpm: 18, flags: 2, pitch: 700 }; Keyer { wpm: 17, flags: 2, pitch: 700 }; Keyer { wpm: 16, flags: 2, pitch: 700 }; Keyer { wpm: 15, flags: 2, pitch: 700 }
+hold RIGHT -> = | Keyer { wpm: 21, flags: 2, pitch: 700 }; Keyer { wpm: 22, flags: 2, pitch: 700 }; Keyer { wpm: 23, flags: 2, pitch: 700 }; Keyer { wpm: 24, flags: 2, pitch: 700 }; Keyer { wpm: 25, flags: 2, pitch: 700 }
+hold ABC   -> =
+hold V/M   -> =
+hold STAR  -> =
+hold HASH  -> = | popup "Keypad locked" "* all · 0 all but PTT"
+hold 0     -> =
+hold 1     -> =
+hold 2     -> =
+hold 3     -> =
+hold 4     -> =
+hold 5     -> =
+hold 6     -> =
+hold 7     -> =
+hold 8     -> =
+hold 9     -> =
+hold SIDE1 -> =
+hold SIDE2 -> =
+PTT        -> =
+knob +1    -> = | Keyer { wpm: 21, flags: 2, pitch: 700 }
+knob -1    -> = | Keyer { wpm: 19, flags: 2, pitch: 700 }
+

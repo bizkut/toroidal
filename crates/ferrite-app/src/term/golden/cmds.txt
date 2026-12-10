@@ -677,6 +677,10 @@
   | set 0 4 2 6 Off                   # Named only
   | set 0 4 3 On                      # DTMF decode
   | set 0 4 4 On                      # Popups
+  | set 0 4 7 1 Iambic B              # Keyer
+  | set 0 4 7 2 20 wpm                # Speed
+  | set 0 4 7 3 700 Hz                # Pitch
+  | set 0 4 7 4 Normal                # Paddles
   | set 0 5 3 Off                     # APRS mode
   | set 0 5 4 144.390                 # Frequency
   | set 0 5 5 1 7 Handheld            # SSID
@@ -948,6 +952,10 @@
   | set 0 4 2 6 Off                   # Named only
   | set 0 4 3 On                      # DTMF decode
   | set 0 4 4 On                      # Popups
+  | set 0 4 7 1 Iambic B              # Keyer
+  | set 0 4 7 2 20 wpm                # Speed
+  | set 0 4 7 3 700 Hz                # Pitch
+  | set 0 4 7 4 Normal                # Paddles
   | set 0 5 3 Off                     # APRS mode
   | set 0 5 4 144.390                 # Frequency
   | set 0 5 5 1 7 Handheld            # SSID

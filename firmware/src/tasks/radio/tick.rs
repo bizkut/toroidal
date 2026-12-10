@@ -102,7 +102,7 @@ impl Radio {
         let xb = self.xb.is_some();
         #[cfg(not(feature = "tx"))]
         let xb = false;
-        if self.hf.is_some() || self.sat.is_some() || self.acars.is_some() || self.dstar.is_some() || xb || self.scope.is_some() || self.counter.is_some() || self.tsearch.is_some() {
+        if self.hf.is_some() || self.sat.is_some() || self.acars.is_some() || self.dstar.is_some() || self.sonde.is_some() || xb || self.scope.is_some() || self.counter.is_some() || self.tsearch.is_some() {
             self.pager_park(); // DEC-23.1: the modem off while another mode has the chips
         }
         if self.hf.is_some() {
@@ -144,6 +144,11 @@ impl Radio {
             crate::restart::mark_radio(ferrite_core::hangmark::radio::DSTAR);
             return self.dstar_tick().await;
         }
+        // SONDE-2: and the radiosondes, likewise.
+        if self.sonde.is_some() {
+            crate::restart::mark_radio(ferrite_core::hangmark::radio::SONDE);
+            return self.sonde_tick().await;
+        }
         // The crossband repeater owns both chips while it runs (XB-13: no watch, scan or Battery Save); local PTT
         // holds it (XB-14), and that transmission runs as any other.
         #[cfg(feature = "tx")]
@@ -174,6 +179,7 @@ impl Radio {
             // A kept slot (APRS mode's C) listens on through the sleep: the turn runs for it alone (PWR-4).
             if self.save.asleep() && self.kept() == 0 {
                 self.bcast_audio(now_ms() as u32, false); // BCR-19: the broadcast plays on, and returns on time
+                self.diag_asleep(); // DIAG-4
                 return;
             }
         }
@@ -182,7 +188,7 @@ impl Radio {
         if let Some(sc) = self.scope.as_ref() {
             self.unread(sc.home.filter(|_| sc.listen != 0).map_or(0, |s| 1 << (s as usize % SLOTS)));
             crate::restart::mark_radio(ferrite_core::hangmark::radio::SCOPE);
-            return self.scope_tick(now);
+            return self.scope_step(now).await;
         }
         if self.counter.is_some() {
             self.unread(0);
@@ -221,9 +227,12 @@ impl Radio {
             // given. The APRS slot keeps its own over the chip's bit (SQL-18.4, SQL-19).
             let aprs = self.aprs_slots & 1 << s != 0;
             let soft = (!ferrite_core::softsq::chip_decides() && !self.slots[s as usize].am && !aprs).then_some(()).and(self.sq_regs[n as usize]);
+            // DIAG-3: the diagnostics page's extra reads, on the active slot, at most every READ_MS
+            let due = s == self.active && self.diag.is_some_and(|(_, at)| now.wrapping_sub(at) >= ferrite_core::rxdiag::READ_MS);
             let mut bk = self.chip(n);
             let (raw, st) = (bk.rssi(), bk.status());
-            let noise = if soft.is_some() { bk.noise() } else { 0 };
+            let noise = if soft.is_some() || due { bk.noise() } else { 0 };
+            let glitch = if due { bk.glitch() } else { 0 };
             let rssi = raw as i16 / 2 - 160;
             if self.sq_key[n as usize] != self.tuned[n as usize] {
                 // retuned: a fresh squelch, closed
@@ -332,6 +341,9 @@ impl Radio {
                 Check::Rssi => rssi > *fl + FAST_MARGIN_DB,
                 Check::Squelch => open,
             };
+            if s == self.active && self.diag.is_some() {
+                self.diag_note(n, s, soft.is_some(), aprs, decided, matched, due.then_some((noise, glitch)), now);
+            }
             if probing {
                 let (c, d) = self.chip(n).subtone_scan();
                 let heard = radio_chip::heard_tone(c, d, &ferrite_app::slot::CTCSS, &ferrite_app::slot::DCS);
@@ -499,6 +511,9 @@ impl Radio {
             }
         }
         self.bcast_audio(now, audio_chip.is_some());
+        if self.diag.is_some() {
+            self.diag_why(&home, asleep); // DIAG-4
+        }
         crate::restart::mark_radio(ferrite_core::hangmark::radio::APPLY);
         // 6. The snapshot.
         let [a, b] = self.aprs_sq.map(|q| q.counts);
@@ -557,6 +572,68 @@ impl Radio {
         self.live.unread(read);
         if self.aprs_open_sent && crate::chan::DSP.try_send(ferrite_core::msg::DspCmd::Squelch(false)).is_ok() {
             self.aprs_open_sent = false;
+        }
+    }
+
+    /// DIAG-2, DIAG-3: the active slot's reading for the diagnostics page: who decided its squelch and what, its
+    /// tone, the thresholds its chip was given, and (`read`, when read this tick) the noise and glitch. In slow
+    /// flash (memory.x): only while the page is open.
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn diag_note(&mut self, n: u8, s: u8, soft: bool, aprs: bool, decided: bool, matched: bool, read: Option<(u8, u8)>, now: u32) {
+        use ferrite_core::rxdiag::{By, Tone};
+        let Some((d, at)) = self.diag.as_mut() else { return };
+        if let Some((noise, glitch)) = read {
+            (d.reads, d.noise, d.glitch, *at) = (d.reads.wrapping_add(1), noise, glitch, now);
+        }
+        let sl = &self.slots[s as usize % SLOTS];
+        (d.by, d.open) = match () {
+            _ if self.monitor & 1 << s != 0 => (By::Monitor, true),
+            _ if sl.sq == 0 => (By::Level0, true),
+            _ if soft => (By::Soft, decided),
+            _ if aprs => (By::Aprs, decided),
+            _ => (By::Chip, decided),
+        };
+        d.tone = match (sl.rx_tone, matched) {
+            (0, _) => Tone::None,
+            (_, true) => Tone::Heard,
+            _ => Tone::Missing,
+        };
+        // SQL-18: the software squelch closes on noise at the ceiling, at least NOISE_HYST over its open; the chip
+        // on the ceiling it was given
+        let l = self.sq_regs[n as usize % 2].map(ferrite_core::softsq::Limits::from_regs);
+        (d.rssi_open, d.rssi_close, d.noise_open, d.noise_close) = l.map_or((0, 0, 0, 0), |l| {
+            let close = if soft { l.ceiling.max(l.noise_open.saturating_add(ferrite_core::softsq::NOISE_HYST)) } else { l.ceiling };
+            (l.rssi_open.min(255) as u8, l.rssi_close.min(255) as u8, l.noise_open, close)
+        });
+    }
+
+    /// DIAG-4: why the active slot is or isn't heard, from the audio decision's own facts, into the snapshot. In
+    /// slow flash (memory.x): only while the page is open.
+    #[inline(never)]
+    fn diag_why(&mut self, home: &ferrite_core::audioout::Home, asleep: u8) {
+        let a = self.active;
+        let bit = 1u8 << (a as usize % SLOTS);
+        let facts = ferrite_core::rxdiag::Facts {
+            home: *home,
+            slot: a,
+            open: self.watcher.open(a) || self.monitor & bit != 0,
+            probing: self.hints[a as usize % SLOTS].probing(),
+            bcast_off: self.bcast_off() & bit != 0,
+            asleep: asleep & bit != 0,
+            path_muted: self.muted,
+        };
+        let Some((d, _)) = self.diag.as_mut() else { return };
+        d.why = ferrite_core::rxdiag::why(&facts);
+        self.live.mode.set_diag(*d);
+    }
+
+    /// DIAG-4: Battery Save has both chips asleep: nothing read, and that is why nothing is heard.
+    #[inline(never)]
+    fn diag_asleep(&mut self) {
+        if let Some((d, _)) = self.diag.as_mut() {
+            d.why = ferrite_core::rxdiag::Why::Asleep;
+            self.live.mode.set_diag(*d);
         }
     }
 

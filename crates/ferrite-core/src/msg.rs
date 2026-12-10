@@ -158,8 +158,15 @@ pub enum RadioCmd {
     /// UI handles the input first (SCOPE-14, `ferrite_core::sweephold`).
     SweepHold,
     /// Band scope: listen on a frequency with the scope's mode (0 FM, 1 NFM, 2 AM), the path set first
-    /// (SCOPE-11); `freq` 0 goes back to sweeping.
+    /// (SCOPE-11); `freq` 0 goes back to sweeping. Ends a listen the trigger started too (SCOPE-10).
     ScopeListen { freq: Freq10, mode: u8 },
+    /// The band scope's trigger (SCOPE-10, `crate::scopetrig`): the line (0 none, 1-9), what it does
+    /// (`scopetrig::OFF`, `MONITOR`, `LOG`) and the mode a triggered listen uses (as [`RadioCmd::ScopeListen`]'s).
+    /// Sent before a sweep and whenever one changes; it applies at once to a sweep running. Not on home's strip.
+    ScopeTrigger { line: u8, act: u8, mode: u8 },
+    /// DIAG-3: the receive diagnostics page is open (true) or closed: the receive tick reads the active slot's
+    /// noise and glitch too and reports [`crate::rxdiag::RxDiag`] ([`ModeLive::set_diag`]).
+    RxDiag(bool),
     /// Tone search on a slot (TSRCH-1).
     ToneSearch { slot: u8, on: bool },
     /// The frequency counter (TSRCH-6).
@@ -240,6 +247,14 @@ pub enum RadioCmd {
     /// while the D-STAR screen is open, the other chip asleep; watch, scans and the other decoders paused. Again
     /// with another frequency retunes; 0 leaves, and everything resumes.
     DstarRx(Freq10),
+    /// Radiosondes (SONDE-2): as [`RadioCmd::DstarRx`], while the Radiosondes screen is open.
+    SondeRx(Freq10),
+    /// The CW keyer's screen (CW-2, CW-3, CW-6; `crate::keyer`): while it is up the Radio task reads the paddles and
+    /// runs the keyer, in practice (the sidetone on its speaker) or, with [`crate::keyer::AIR`] in `flags`, on the air
+    /// for the slot there ([`crate::keyer::air_flags`]), its key-ups on the plan sent just before arming
+    /// ([`RadioCmd::TxPlan`], kept while armed); again with new settings takes them; `wpm` 0 leaves (and drops a
+    /// carrier at once). `flags` as [`crate::keyer::Cfg::flags`], `pitch` the sidetone's (Hz).
+    Keyer { wpm: u8, flags: u8, pitch: u16 },
 }
 
 /// [`RadioCmd::SatRx`]: satellite mode on with nothing tuned (no pass open yet).
@@ -352,6 +367,9 @@ pub enum DspCmd {
     /// DSTAR-3: the D-STAR screen is open and the Radio task tuned for it: the decoder slot is the D-STAR
     /// receiver's, the capture runs (the other decoders wait).
     Dstar(bool),
+    /// SONDE-3: the Radiosondes screen is open and the Radio task tuned for it: the decoder slot is the sonde
+    /// receiver's (the other decoders wait).
+    Sonde(bool),
     /// DSTAR-5: the transmission's voice is whole on the tape: play `frames` of it from frame `from`
     /// ([`crate::dstartape::addr`]). Not taken while a transmission is being received, nor without the slot.
     DstarPlay { from: u16, frames: u16 },
@@ -886,21 +904,26 @@ pub const SCOPE_BARS: usize = 240;
 /// Crossband activity: 60 columns of 30 s, the last 30 minutes (XB-16).
 pub const XB_COLS: usize = 60;
 
-/// What the running exclusive mode reports. One at a time: they all own the receivers.
+/// What the running exclusive mode reports. One at a time: they all own the receivers. The receive diagnostics
+/// (DIAG-5) aren't a mode: they ride in [`ModeLive::Diag`] while none runs, or in the broadcast's report beside it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ModeLive {
     #[default]
     Off,
     /// Band scope: one level per step for the first `n` bars (0 = blank: not swept, or it needs the other chip
-    /// or relay state, SCOPE-5), else dBm + 160, averaged with the last sweep (SCOPE-4). While listening,
-    /// `listen` is the frequency and `open` its squelch; the bars hold still.
-    Scope { centre: Freq10, bars: [u8; SCOPE_BARS], n: u8, sweeps: u8, listen: Freq10, open: bool },
+    /// or relay state, SCOPE-5), else dBm + 160, averaged with the last sweep (SCOPE-4). While `listen` the chip is
+    /// on one frequency (a listen, the trigger's, home's strip held on its slot) and `open` is its squelch; the bars
+    /// hold still. SCOPE-10: `trig` counts the trigger's signals since power-on (wrapping) and `at` is the bar of
+    /// the last; a Monitor trigger is listening there while `listen` is set.
+    Scope { centre: Freq10, bars: [u8; SCOPE_BARS], n: u8, sweeps: u8, listen: bool, open: bool, trig: u8, at: u8 },
     /// Tone search: the tone word found (0 = searching); counter: the strongest frequency (0 = none) and level.
     Probe { freq: Freq10, rssi: i16, tone: u16 },
     /// FM broadcast: frequency (10 kHz), RDS station name and the last complete radio text (all 64 characters,
     /// NUL-padded: BCR-30), level (dBuV), SNR (dB), the stereo pilot, and whether it is on the speaker now (no
-    /// amateur slot heard, BCR-24).
-    Fm { freq: u16, ps: [u8; 8], rt: [u8; 64], rssi: u8, snr: u8, stereo: bool, pty: u8, heard: bool },
+    /// amateur slot heard, BCR-24). `diag`: the receive diagnostics while their page is open (DIAG-5).
+    Fm { freq: u16, ps: [u8; 8], rt: [u8; 64], rssi: u8, snr: u8, stereo: bool, pty: u8, heard: bool, diag: crate::rxdiag::RxDiag },
+    /// DIAG-5: no exclusive mode runs, and the receive diagnostics page is open: what it shows.
+    Diag(crate::rxdiag::RxDiag),
     /// HF mode: frequency, signal (dBm), SNR on the SI4732, which receiver, the SSB patch load (0-100, 255 =
     /// loaded or none).
     Hf { freq: Freq10, rssi: i16, snr: u8, si4732: bool, loading: u8 },
@@ -914,6 +937,35 @@ pub enum ModeLive {
     /// D-STAR (DSTAR-2): the frequency the radio listens on for the decoder (0: it can't: no chip for it, or keyed),
     /// its level (dBm) and squelch.
     Dstar { freq: Freq10, rssi: i16, open: bool },
+    /// Radiosondes (SONDE-2): as [`ModeLive::Dstar`].
+    Sonde { freq: Freq10, rssi: i16, open: bool },
+    /// The CW keyer's screen (CW-5, CW-6): on air or practice, and what was read back.
+    Cw(crate::keyer::CwLive),
+}
+
+impl ModeLive {
+    /// DIAG-5: the receive diagnostics in this report, if it carries them.
+    pub fn diag(&self) -> Option<crate::rxdiag::RxDiag> {
+        match *self {
+            ModeLive::Diag(d) | ModeLive::Fm { diag: d, .. } => Some(d),
+            _ => None,
+        }
+    }
+
+    /// DIAG-5: the receive diagnostics into the report: [`ModeLive::Diag`] when no mode runs, the broadcast's own
+    /// beside it; an exclusive mode's report is left alone (the receive tick doesn't run then).
+    pub fn set_diag(&mut self, d: crate::rxdiag::RxDiag) {
+        match self {
+            ModeLive::Off | ModeLive::Diag(_) => *self = ModeLive::Diag(d),
+            ModeLive::Fm { diag, .. } => *diag = d,
+            _ => {}
+        }
+    }
+
+    /// No exclusive mode runs (the diagnostics alone aren't one).
+    pub fn idle(&self) -> bool {
+        matches!(self, ModeLive::Off | ModeLive::Diag(_))
+    }
 }
 
 /// The SI4732's receive settings from the UI (BCR-32, HF-35; decision 292), packed to keep [`RadioCmd`] small.
@@ -1298,6 +1350,28 @@ mod tests {
         // Each reader of the GPS watch keeps a copy of the fix; the sky list only the UI.
         assert!(core::mem::size_of::<GpsFix>() <= 32);
         assert!(core::mem::size_of::<GpsSky>() <= 81);
+    }
+
+    /// DIAG-5, SCOPE-10: the receive diagnostics and the scope trigger's report fit in the snapshot as it was: the
+    /// diagnostics (11 bytes) ride in the mode report, whose size the scope's 240 bars set (252 bytes), and the
+    /// scope's listened frequency (4 bytes) became a flag beside the trigger's count and bar; the commands that turn
+    /// them on fit a command's 8 bytes.
+    #[test]
+    fn diag_5_and_scope_10_fit_the_snapshot() {
+        assert_eq!(core::mem::size_of::<crate::rxdiag::RxDiag>(), 11);
+        assert_eq!(core::mem::size_of::<ModeLive>(), 252, "the scope's bars still set the mode report's size");
+        assert_eq!(core::mem::size_of::<LiveAll>(), 376);
+        assert!(core::mem::size_of_val(&RadioCmd::ScopeTrigger { line: 9, act: 2, mode: 2 }) <= 8);
+        let d = crate::rxdiag::RxDiag { noise: 23, glitch: 4, ..Default::default() };
+        let mut m = ModeLive::Off;
+        m.set_diag(d);
+        assert_eq!((m, m.diag(), m.idle()), (ModeLive::Diag(d), Some(d), true));
+        let mut fm = ModeLive::Fm { freq: 9_810, ps: [b' '; 8], rt: [0; 64], rssi: 40, snr: 20, stereo: true, pty: 0, heard: true, diag: Default::default() };
+        fm.set_diag(d);
+        assert_eq!((fm.diag(), fm.idle()), (Some(d), false), "beside the broadcast, in its report");
+        let mut hf = ModeLive::Hf { freq: 710_000, rssi: -90, snr: 10, si4732: true, loading: 255 };
+        hf.set_diag(d);
+        assert_eq!(hf.diag(), None, "an exclusive mode's report is left alone");
     }
 
     /// BCR-32, HF-35: the fixed AGC scale maps 1 to index 0 (the most gain) and 10 to the chip's top; 0 is

@@ -262,6 +262,8 @@ pub struct Sample {
     pub acars: crate::acars::AcarsLive,
     /// D-STAR (DSTAR-4): the sample traffic, heard before power-on.
     pub dstar: crate::dstar::DstarLive,
+    /// Radiosondes (SONDE-5): the sample sondes, heard before power-on.
+    pub sonde: crate::sonde::SondeLive,
 }
 
 /// A channel's position as set since: its number and the position (None: cleared).
@@ -290,6 +292,7 @@ impl Sample {
         let s = Self::blank();
         crate::acars::sample::feed(&s.acars, usize::MAX, crate::acars::FREQS[0], 0);
         crate::dstar::sample::feed(&s.dstar, 0);
+        crate::sonde::sample::feed(&s.sonde, 0);
         // APRS-59: Traffic's made-up packets, at their ages before the start
         let t = &s.aprs.traffic;
         for &(ago_s, kind, src, to, text, times) in &TRAFFIC {
@@ -355,6 +358,7 @@ impl Sample {
             no_positions: Cell::new(false),
             acars: crate::acars::AcarsLive::new(),
             dstar: crate::dstar::DstarLive::new(),
+            sonde: crate::sonde::SondeLive::new(),
         }
     }
 
@@ -573,6 +577,10 @@ impl Data for Sample {
 
     fn dstar(&self) -> Option<&crate::dstar::DstarLive> {
         Some(&self.dstar)
+    }
+
+    fn sonde(&self) -> Option<&crate::sonde::SondeLive> {
+        Some(&self.sonde)
     }
 
     fn traffic(&self) -> Option<&crate::aprs_traffic::Traffic> {

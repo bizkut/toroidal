@@ -28,7 +28,7 @@ Status: **prototype, 0.1**. Checked against mbelib itself on 35,711 frames; in t
 | --- | --- |
 | RAM | **2,072 B**, all of it in the `Decoder` |
 | Stack (Cortex-M4F) | about 2.4 KB in `decode_f32`, 3.0 KB in `decode` (its `f32` frame) |
-| Flash (Cortex-M4F, size-optimised, without LTO) | 11.4 KB of code; 20.2 KB of tables, all but 392 B of them read once a frame (`tables::per_frame`: mbelib's codebooks 9.8 KB, Golay 4.1 KB, DCT cosines 3.2 KB, the rest 2.6 KB) and the window's ramps per sample (`tables::per_sample`) |
+| Flash (Cortex-M4F, size-optimised, without LTO) | about 12 KB of code (the Golay decoder is worked out in it, no syndrome table); 11.5 KB of tables, all but 392 B of them read once a frame (`tables::per_frame`: mbelib's codebooks 5.2 KB, PRBA24 stored as i8 sixteenths, DCT cosines 3.2 KB, the rest 2.6 KB) and the window's ramps per sample (`tables::per_sample`) |
 | Output | 160 samples a frame at 8000 samples/s, `f32` as mbelib computes them or `i16` with mbelib's gain |
 | Arithmetic | `f32` only; square roots by the FPU's `vsqrt` |
 | Worst frame | 35,112 oscillator steps (one multiply-subtract each, two below 380 Hz) and 17,658 random numbers (all 56 harmonics unvoiced in both frames) |

@@ -28,6 +28,10 @@ pub enum Mode {
     Acars,
     /// D-STAR (DSTAR-2): the active slot's frequency, for the decoder.
     Dstar,
+    /// Radiosondes (SONDE-2): the screen's own frequency in 400-406 MHz, for the decoder.
+    Sonde,
+    /// The CW keyer (CW-2): the paddles and the keyer on the Radio task, while its screen is the one up.
+    Cw,
 }
 
 /// One remembered hit: what (a frequency, or a tone word), when it was last heard and when that stop began
@@ -145,6 +149,15 @@ pub struct RadioUi {
     pub acars_own_f: Freq10,
     /// DSTAR-2: the frequency last sent to the Radio task (0: none).
     pub dstar_sent: Freq10,
+    /// SONDE-2: the frequency the Radiosondes screen listens on, as [`crate::sonde::code`] (its own, in RAM, not a
+    /// slot's; two bytes: the App's RAM budget; 0 before the screen was first opened). Sent when the mode starts and
+    /// as the knob moves it ([`App::set_sonde_freq`]).
+    pub sonde_tune: u16,
+    /// CW-6: the CW keyer on the air: [`super::cw::PRACTICE`], [`super::cw::ASKED`] or [`super::cw::ARMED`] (as the
+    /// Radio task says it is).
+    pub cw_air: u8,
+    /// RADAR-3: the APRS radar's range step plus one (0: not chosen yet this power-on; RAM only, one byte).
+    pub radar_range: u8,
     pub lease_drops: u8,
     /// SAFE-22.1: the relay guard's refusals as last seen ([`LiveAll::relay_held`]).
     pub relay_held: u8,
@@ -165,6 +178,10 @@ pub struct RadioUi {
     /// The FM station last sent to the SI4732 (10 kHz), and a seek landing since then.
     pub fm_sent: u16,
     pub fm_seek_at: Option<u32>,
+    /// SCOPE-10: the trigger's line, action and mode last sent ([`super::scope::send_trigger`]; 0xFF: not yet).
+    pub scope_trig_sent: u8,
+    /// DIAG-3: the Radio task was told the receive diagnostics page is open.
+    pub diag_on: bool,
 }
 
 impl RadioUi {
@@ -194,6 +211,9 @@ impl RadioUi {
             acars_scan: None,
             acars_own_f: 0,
             dstar_sent: 0,
+            sonde_tune: 0,
+            cw_air: 0,
+            radar_range: 0,
             lease_drops: 0,
             relay_held: 0,
             zones: 0,
@@ -216,6 +236,8 @@ impl RadioUi {
             fm_on: false,
             fm_sent: 0,
             fm_seek_at: None,
+            scope_trig_sent: 0xFF,
+            diag_on: false,
         }
     }
 
@@ -293,7 +315,7 @@ impl App {
     /// Low Power Mode's).
     fn screen_mode(&self) -> Option<Mode> {
         let under = self.back.iter().rev().flatten().copied();
-        for s in core::iter::once(self.screen).chain(under) {
+        for (i, s) in core::iter::once(self.screen).chain(under).enumerate() {
             return Some(match s {
                 // PWR-24.4: no scope, counter, tone search, broadcast, HF mode or crossband in Low Power Mode
                 Screen::Scope(_) | Screen::Counter(_) | Screen::ToneSearch(_) if self.low_power() => continue,
@@ -309,6 +331,12 @@ impl App {
                 // DSTAR-2: receive only; not in Low Power Mode, as ACARS
                 Screen::Dstar(_) if self.low_power() => continue,
                 Screen::Dstar(_) => Mode::Dstar,
+                // SONDE-2: receive only; not in Low Power Mode, as D-STAR
+                Screen::Sonde(_) if self.low_power() => continue,
+                Screen::Sonde(_) => Mode::Sonde,
+                // CW-3: only while its screen is the one up: under another, PTT and SIDE1 are that screen's again.
+                // In Low Power Mode too, as PTT (PWR-24: transmit on one VFO stays). CW-7: none in the bench build.
+                Screen::Cw(_) if i == 0 && ferrite_core::keyer::BUILT => Mode::Cw,
                 Screen::Crossband(_) if self.radio.xb_on => Mode::Xb,
                 _ => continue,
             });
@@ -331,6 +359,7 @@ impl App {
             Mode::Counter => Some("counter"),
             Mode::Tone => Some("tone search"),
             Mode::Sat => Some("satellites"),
+            Mode::Cw => Some("CW keyer"), // CW-6: a beacon mustn't take the carrier from under the keyer
             _ => None,
         };
         name(self.radio.mode).or_else(|| self.screen_mode().and_then(name)).or_else(|| self.sat_open().then_some("satellites"))
@@ -421,6 +450,17 @@ impl App {
                 self.radio.lease_at = self.now;
             }
         }
+        // SCOPE-10: the trigger's settings to the sweep whenever one changes (a long digit, *, MENU 0 3 1 4)
+        if self.radio.mode == Mode::Scope {
+            super::scope::send_trigger(self);
+        }
+        // DIAG-3: the receive diagnostics' extra reads while their page is up, and only then (every way of
+        // leaving it ends them, as for the modes)
+        let diag = matches!(self.screen, Screen::Info(super::info::Info { page: super::info::Page::RxDiag }));
+        if diag != self.radio.diag_on {
+            self.radio.diag_on = diag;
+            self.out.push(RadioCmd::RxDiag(diag));
+        }
         if fm && !self.radio.fm_on {
             let f = self.fm_freq();
             (self.radio.fm_on, self.radio.fm_sent, self.radio.fm_seek_at) = (true, f, None);
@@ -442,6 +482,7 @@ impl App {
             Mode::Scope => {
                 let c = self.radio.centre;
                 super::scope::send_sweep(self, c);
+                self.radio.scope_trig_sent = 0xFF; // SCOPE-10: the trigger's settings after the sweep, below
             }
             Mode::Strip => {
                 let f = self.slot(self.active).freq();
@@ -480,6 +521,13 @@ impl App {
                 self.radio.dstar_sent = f;
                 if f != 0 {
                     self.out.push(RadioCmd::DstarRx(f));
+                }
+            }
+            Mode::Cw => super::cw::start(self),
+            Mode::Sonde => {
+                let f = crate::sonde::freq(self.radio.sonde_tune);
+                if f != 0 {
+                    self.out.push(RadioCmd::SondeRx(f));
                 }
             }
             Mode::Xb => {
@@ -524,6 +572,11 @@ impl App {
             Mode::Dstar => {
                 self.radio.dstar_sent = 0;
                 self.out.push(RadioCmd::DstarRx(0));
+            }
+            Mode::Sonde => self.out.push(RadioCmd::SondeRx(0)),
+            Mode::Cw => {
+                self.radio.cw_air = super::cw::PRACTICE; // CW-6: never kept
+                self.out.push(RadioCmd::Keyer { wpm: 0, flags: 0, pitch: 0 });
             }
             Mode::Xb => {
                 self.out.push(RadioCmd::Crossband(None));

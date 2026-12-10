@@ -21,3 +21,7 @@ First prototype.
 - `frame::distance`: how many bits a frame's two Golay words are from their codewords, parity bits counted (0 to
   6): tells noise (5 or 6, nearly always) from a frame received well, which mbelib's count of corrected data bits
   doesn't.
+- Flash: no Golay syndrome table (4 KB) and PRBA24 as i8 sixteenths (4.5 KB saved), bit-identical values:
+  `golay_fix` works the correction out from the generator columns (at most 299 subset tests a word; a whole
+  frame decode with both words at that worst measured 26,405 instructions on an emulated Cortex-M4), checked
+  against mbelib's table on all 2048 syndromes in the tests; every PRBA24 value is an exact sixteenth.

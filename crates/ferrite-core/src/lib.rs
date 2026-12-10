@@ -10,6 +10,11 @@
 #[cfg(test)]
 extern crate std;
 
+/// Whether this image carries Toroidal's extras (so far the radiosonde decoder): every image but the bench
+/// radio's, whose bench commands leave no flash for them (the `lean` feature; the bench image had 796 bytes left
+/// of its 1012 KB on Dec 10, 2026). A screen whose feature is left out is still there and says so.
+pub const EXTRAS: bool = !cfg!(feature = "lean");
+
 pub mod acars;
 pub mod acarsrx;
 pub mod acc;
@@ -38,6 +43,7 @@ pub mod freq;
 pub mod gps;
 pub mod gpspower;
 pub mod keys;
+pub mod keyer;
 pub mod layout;
 pub mod lease;
 pub mod link;
@@ -50,6 +56,7 @@ pub mod mcutemp;
 #[cfg(feature = "bench")]
 pub mod memmap;
 pub mod msg;
+pub mod morse;
 pub mod name;
 pub mod part;
 pub mod pagerrx;
@@ -61,14 +68,17 @@ pub mod synthfsk;
 pub mod reader;
 pub mod restore;
 pub mod rxaudio;
+pub mod rxdiag;
 pub mod rxlevel;
 pub mod rxsleep;
 pub mod same;
 pub mod same_rx;
 pub mod sat;
 pub mod scan;
+pub mod scopetrig;
 pub mod settle;
 pub mod softsq;
+pub mod sonde;
 pub mod sstv;
 /// The SSTV codec, for the App and the firmware.
 pub use usstv;

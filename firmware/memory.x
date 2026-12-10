@@ -116,6 +116,9 @@ SECTIONS
     /* The D-STAR vocoder's codebooks and set-up tables (umbe's `tables::per_frame`, about 19 KB): read once per 20
      * ms frame of voice, or once per harmonic as a frame is set up. Its two per-sample tables stay fast. */
     *(.rodata.*4umbe6tables9per_frame*);
+    /* The sonde receiver's once-a-frame tables (usonde's `tables::per_frame`); its whitening mask, read per byte,
+     * stays fast. */
+    *(.rodata.*6usonde6tables9per_frame*);
     /* The UI's match jump tables (the code that reads them is slow anyway). */
     *(.rodata..Lswitch.table.*11ferrite_app*);
     *(.rodata..Lswitch.table.*10ferrite_ui*);
@@ -183,9 +186,31 @@ SECTIONS
     /* The band scope's and home strip's step (SCOPE-4, MODE-5): once a point, at least 2 ms apart, the Radio
      * task's; the BK4829 writes it calls stay fast. */
     *(.text.*5Radio10scope_tick*);
+    /* The receive diagnostics page's bookkeeping (DIAG-2 to DIAG-4): once a receive tick, only while the page is
+     * open; the chip reads stay in the fast tick. */
+    *(.text.*5Radio9diag_note*);
+    *(.text.*5Radio8diag_why*);
+    *(.text.*5Radio11diag_asleep*);
     /* The terminal's bench requests (TERM-21 on; a bench build's only): one per command typed. The chip and bus
      * functions they call stay fast. */
     *(.text.*5Radio5debug*);
+    /* The sonde receiver's work on a whole frame (SONDE-3), in the DSP task where the frame ends. An RS41's, once a
+     * second: Reed-Solomon, the blocks, the position, the sensor formulas; 105k to 182k instructions counted on
+     * the thumb build, an estimated 1.3 to 2.3 ms from fast flash and at most three times that from here, against
+     * the 8 ms of a capture half, and always followed by the gap between an RS41's bursts (70 ms at the least): a
+     * late half would lose silence. A DFM's (its signal is continuous): 8k instructions, under half a millisecond
+     * here. Estimates, not measured on a radio (`ADC_LATE` counts a late half). Entered only through
+     * `rs41::Rx::done`, `dfm::Rx::frame` and core's `sonde::Rx::report`; the slicers (`usonde::demod`) and the
+     * per-bit framing, inlined into the decoder slot's push, stay fast. tools/slowcheck.py fails if a per-bit
+     * function lands here. */
+    *(.text.*6usonde2rs*);
+    *(.text.*6usonde3geo*);
+    *(.text.*6usonde3ptu*);
+    *(.text.*6usonde5fmath*);
+    *(.text.*6usonde4time*);
+    *(.text.*6usonde3dfm*);
+    *(.text.*6usonde4rs41*);
+    *(.text.*12ferrite_core5sonde*6report*);
     /* The backlight's PWM (DISP-23): set by the UI task only, once a pass. */
     *(.text.*3hal9backlight*);
     . = ALIGN(4);

@@ -41,6 +41,7 @@ mod save;
 mod quick;
 mod scan;
 mod scanlists;
+mod rxdiag;
 mod scope;
 mod setup;
 mod status;

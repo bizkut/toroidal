@@ -248,6 +248,17 @@ pub fn run(scale: u32) {
     s.save("dstar-station");
     s.home();
 
+    // Radiosondes (SONDE-1, SONDE-5): the Decoders group ending with it, the newest sample sonde (an RS41-SGP at
+    // 18 km, climbing), and the DFM-09 whose serial hasn't come, picked with ▶
+    s.menu0(&[4]);
+    s.save("group-4");
+    s.menu0(&[4, 6]);
+    s.run(500);
+    s.save("sonde");
+    s.keys(&[Key::Right]);
+    s.save("sonde-dfm");
+    s.home();
+
     // A weather alert as in the Alert mock-up.
     let mut a = AlertInfo::NONE;
     a.event.set(b"Severe thunderstorm warning");

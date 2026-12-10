@@ -101,12 +101,16 @@ const G3: [Entry; 9] = [
     Entry(concat!("ACARS||", txtc!("Aircraft data messages (on trial)."))),
     Entry(concat!("D-STAR||", txtc!("Digital voice stations heard (on trial)."))),
 ];
-const G4: [Entry; 5] = [
+const G4: [Entry; 7] = [
     Entry(concat!("Event log||", txtc!("Every decode and alert."))),
     Entry(concat!("POCSAG|439.9875|", txtc!("Pager frequency and capcode filter."))),
     Entry(concat!("DTMF decode|On|", txtc!("DTMF digits heard, on the slot's card."))),
     Entry(concat!("Popups|On|", txtc!("A 3 s toast for each decode."))),
     Entry(concat!("Weather alerts|On|", txtc!("SAME and your location codes."))),
+    Entry(concat!("Radiosondes||", txtc!("Weather balloons' sondes heard (on trial)."))),
+    // CW-1: the seventh (Tools is full, and Transmit's last row is its Advanced: MENU-32); what it shows is the
+    // Morse read back, as a decoder's screen
+    Entry(concat!("CW keyer||", txtc!("Practise CW, or send it as a tone."))),
 ];
 const G5: [Entry; 9] = [
     Entry(concat!("Heard||", txtc!("Stations heard, newest first."))),
@@ -161,7 +165,7 @@ const G9: [Entry; 9] = [
     Entry(concat!("SSB patch||", txtc!("USB, LSB and CW in HF mode."))),
     Entry(concat!("Setup and reset||", txtc!("Run setup again, reset settings."))),
     Entry(concat!("About||", txtc!("Version, identity, checks, battery."))),
-    Entry(concat!("Advanced||", txtc!("Squelch, calibration, terminal colour, MCU clock."))),
+    Entry(concat!("Advanced||", txtc!("Squelch, calibration, terminal colour, MCU clock, receive diagnostics."))),
 ];
 /// The nine groups' items (MENU 0 1 to MENU 0 9).
 pub(crate) const GROUP_ITEMS: [&[Entry]; 9] = [&G1, &G2, &G3, &G4, &G5, &G6, &G7, &G8, &G9];
@@ -169,7 +173,7 @@ pub(crate) const GROUP_ITEMS: [&[Entry]; 9] = [&G1, &G2, &G3, &G4, &G5, &G6, &G7
 const SHORT: [&str; 9] = ["Scan", "Channels", "Tools", "Decoders", "APRS", "GPS", "Display", "Transmit", "System"];
 
 /// The third-level lists, by group and item.
-pub(crate) const SUBS: [((u8, u8), &[Entry]); 23] = [
+pub(crate) const SUBS: [((u8, u8), &[Entry]); 24] = [
     ((1, 6), &[
         Entry(concat!("Pause time|1 min|", txtc!("# on home pauses watch this long."))),
         Entry(concat!("Direction|Up|", txtc!("Scan up or down."))),
@@ -201,6 +205,14 @@ pub(crate) const SUBS: [((u8, u8), &[Entry]); 23] = [
     ((4, 5), &[
         Entry(concat!("SAME|On|", txtc!("Decode weather alerts."))),
         Entry(concat!("Location codes|None|", txtc!("Up to 8 FIPS or CLC codes."))),
+    ]),
+    // CW-1: the keyer's settings, then its screen (as the band scope's list)
+    ((4, 7), &[
+        Entry(concat!("Keyer|Iambic B|", txtc!("Straight key, or iambic A or B paddles."))),
+        Entry(concat!("Speed|20 wpm|", txtc!("5-40 words a minute; the knob too."))),
+        Entry(concat!("Pitch|700 Hz|", txtc!("The tone you hear, and send on air."))),
+        Entry(concat!("Paddles|Normal|", txtc!("Normal: PTT dit, SIDE1 dah."))),
+        Entry(concat!("Open CW keyer||", txtc!("Practice; # goes on air."))),
     ]),
     ((5, 5), &[
         Entry(concat!("SSID|7 Handheld|", txtc!("0-15 after your callsign."))),
@@ -322,7 +334,10 @@ pub(crate) const SUBS: [((u8, u8), &[Entry]); 23] = [
         Entry(concat!("Calibration||", txtc!("The factory calibration, read only."))),
         Entry(concat!("Terminal colour|Off|", txtc!("ANSI colour on the cable terminal."))),
         Entry(concat!("MCU clock|Dynamic|", txtc!("Fast only while needed, or always."))),
-        // TERM-28: the cable log is in bench builds only; last, so the items above keep their numbers.
+        // DIAG-1: the user's items' end.
+        Entry(concat!("Receive diagnostics||", txtc!("Signal, noise, squelch and why audio is muted."))),
+        // TERM-28: the cable log is in bench builds only; last, so the user's items above keep their numbers in
+        // every build (it moved from 0 9 9 5 to 0 9 9 6 when Receive diagnostics came).
         #[cfg(feature = "bench")]
         Entry(concat!("Cable log|Off|", txtc!("Plain log on the cable at power on."))),
     ]),
@@ -442,6 +457,8 @@ enum Tell {
     Permit,
     /// SND-15: the BK4829's voice filters.
     AudioFilters,
+    /// CW-1: the CW keyer's settings, to its screen's mode while it runs.
+    Keyer,
 }
 
 /// How a setting in [`SETTINGS`] shows, steps and resets.
@@ -514,8 +531,7 @@ pub(crate) fn all_values() -> std::vec::Vec<([u8; 3], std::vec::Vec<std::string:
 /// Every setting the menu changes, in menu order: what the terminal's `set` takes and `dump` writes (less those
 /// that change only on the radio: PIN, region, Extend TX), and for most of them all the menu needs. A new
 /// setting is one row here (and its field, default and place in `persist.rs`).
-#[cfg_attr(target_os = "none", link_section = ".slow_rodata")]
-static SETTINGS: [Setting; 111 + cfg!(feature = "bench") as usize] = [
+const ALL_SETTINGS: [Setting; 115 + cfg!(feature = "bench") as usize] = [
     field!([1, 1, 0], special),
     field!([1, 2, 0], special),
     field!([1, 3, 0], scan_prio: u8, Kind::Round(SCAN_PRIOS, prio_text), Nothing),
@@ -542,6 +558,25 @@ static SETTINGS: [Setting; 111 + cfg!(feature = "bench") as usize] = [
     field!([4, 3, 0], dtmf_rx: bool, Kind::Flip(&ON_OFF), Nothing), // DEC-6
     field!([4, 4, 0], popups: bool, Kind::Flip(&ON_OFF), Nothing),
     field!([4, 5, 1], same: bool, Kind::Flip(&ON_OFF), Nothing),
+    // CW-1 (CW-7: not in the bench build's table: `SETTINGS`)
+    Setting { path: [4, 7, 1], term: true, kind: Kind::Pick(&CW_KINDS), get: |s| s.cw.kind, set: |s, v| s.cw.kind = v, tell: Tell::Keyer },
+    Setting {
+        path: [4, 7, 2],
+        term: true,
+        kind: Kind::Level(ferrite_core::keyer::WPM_MIN, ferrite_core::keyer::WPM_MAX, 1, wpm_text),
+        get: |s| s.cw.wpm,
+        set: |s, v| s.cw.wpm = v,
+        tell: Tell::Keyer,
+    },
+    Setting {
+        path: [4, 7, 3],
+        term: true,
+        kind: Kind::Level(0, ferrite_core::keyer::PITCHES - 1, 1, pitch_text),
+        get: |s| s.cw.pitch,
+        set: |s, v| s.cw.pitch = v,
+        tell: Tell::Keyer,
+    },
+    Setting { path: [4, 7, 4], term: true, kind: Kind::Flip(&["Normal", "Swapped"]), get: |s| s.cw.swap as u8, set: |s, v| s.cw.swap = v != 0, tell: Tell::Keyer },
     field!([5, 3, 0], special),
     field!([5, 4, 0], special), // MENU-31: typed as a frequency
     field!([5, 5, 1], special), // APRS-30
@@ -638,8 +673,31 @@ static SETTINGS: [Setting; 111 + cfg!(feature = "bench") as usize] = [
     field!([9, 9, 3], term_colour: bool, Kind::Flip(&ON_OFF), Nothing),
     field!([9, 9, 4], mcu_fixed: bool, Kind::Flip(&["Dynamic", "Fixed"]), Nothing), // PWR-26.5
     #[cfg(feature = "bench")]
-    field!([9, 9, 5], cable_log: bool, Kind::Flip(&ON_OFF), Nothing), // TERM-28: bench builds only
+    field!([9, 9, 6], cable_log: bool, Kind::Flip(&ON_OFF), Nothing), // TERM-28: bench builds only
 ];
+
+/// CW-7: the CW keyer's rows (0 4 7 1 to 0 4 7 4), which the bench build's table leaves out: it has no keyer, so its
+/// menu shows their defaults, read only (and the image has no room for them).
+const CW_ROWS: usize = 4;
+
+/// [`ALL_SETTINGS`], less the CW keyer's rows where it isn't built.
+#[cfg_attr(target_os = "none", link_section = ".slow_rodata")]
+static SETTINGS: [Setting; ALL_SETTINGS.len() - if ferrite_core::keyer::BUILT { 0 } else { CW_ROWS }] = keep(&ALL_SETTINGS);
+
+const fn keep<const N: usize, const M: usize>(all: &[Setting; N]) -> [Setting; M] {
+    let mut out = [all[0]; M];
+    let (mut i, mut j) = (0, 0);
+    while i < N {
+        let p = all[i].path;
+        if ferrite_core::keyer::BUILT || !(p[0] == 4 && p[1] == 7) {
+            out[j] = all[i];
+            j += 1;
+        }
+        i += 1;
+    }
+    assert!(j == M);
+    out
+}
 
 fn row(p: &[u8]) -> Option<&'static Setting> {
     SETTINGS.iter().find(|r| r.path() == p)
@@ -683,6 +741,7 @@ fn tell(app: &mut App, t: Tell) {
         Tell::SiOpts => app.send_si_opts(),
         Tell::Permit => app.send_permit(),
         Tell::AudioFilters => app.out.push(RadioCmd::AudioFilters(app.set.audio_filters())),
+        Tell::Keyer => super::cw::send(app),
         Tell::MsgVol => app.out.push(RadioCmd::Chime { sound: app.aprs_cfg().sound.max(1), level: app.set.msg_level() }),
     }
 }
@@ -698,6 +757,14 @@ fn prio_text(v: u8, b: &mut Buf<24>) {
 
 fn fm_step_text(v: u8, b: &mut Buf<24>) {
     b.set(FM_STEPS[v as usize % 3].1.as_bytes());
+}
+
+fn wpm_text(v: u8, b: &mut Buf<24>) {
+    let _ = uwrite!(b, "{} wpm", v);
+}
+
+fn pitch_text(v: u8, b: &mut Buf<24>) {
+    let _ = uwrite!(b, "{} Hz", ferrite_core::keyer::pitch_hz(v));
 }
 
 fn sleep_text(v: u8, b: &mut Buf<24>) {

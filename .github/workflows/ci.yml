@@ -20,9 +20,9 @@ jobs:
       - run: cargo fw-clippy --features tx -- -D warnings
       - run: cargo fw-clippy --features tx-bench -- -D warnings  # the bench radio's build (decision 193 replaced tx-dry)
       - run: cargo fw-clippy --features bench -- -D warnings
-      - run: cargo fw-bringup  # the first image on a new radio (bench commands in); not in the per-change checks
+      # Toroidal builds no bench images (fw-bringup, tx-bench): with the bench commands they are past the 948 KB
+      # image limit (ferrite#523). Their lint above still runs.
       - run: cargo fw --features tx  # a user build: no bench commands
-      - run: cargo fw --features tx-bench  # transmit with the bench commands; starts with Dry TX on (decision 193)
       - run: cargo fw  # last, so the size below is the receive-only image's
       - name: Size, and no core::fmt in the image
         run: |

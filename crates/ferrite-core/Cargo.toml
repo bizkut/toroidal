@@ -11,6 +11,10 @@ description = "Ferrite's logic, apart from any hardware: messages between tasks,
 # The bench builds' debug commands (decision 151): the transmit test generators (`txtest`, `txsuite`), the readable
 # memory map, the raw chip, GPS and Bluetooth requests between the terminal and the tasks. Off in user builds.
 bench = []
+# The bench radio's image has no flash left for Toroidal's extras (Dec 10, 2026: with the sonde receiver it
+# overflowed the 1012 KB by 12.8 KB): with this their screens are there, say so and do nothing (`EXTRAS`). The
+# firmware's `bench` sets it; host builds and the images a user installs never do.
+lean = []
 
 [dependencies]
 uafsk.workspace = true
@@ -20,6 +24,7 @@ udsp.workspace = true
 usstv.workspace = true
 udstar.workspace = true
 umbe.workspace = true
+usonde.workspace = true
 
 [dev-dependencies]
 ferrite-fuzzkit.workspace = true

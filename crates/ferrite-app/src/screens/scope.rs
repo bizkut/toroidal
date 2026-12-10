@@ -1,6 +1,7 @@
 //! Band scope (manual chapter 21, SCOPE-1 to SCOPE-13; Scope mock-up), after nicFW's: a muted sweep on the
 //! active slot's chip, bars above the noise floor, centre on the strongest, listen to the marker or the
-//! strongest, and a trigger line that listens or logs. ◀▶ move the marker, the knob moves the centre, digits
+//! strongest, and a trigger line that listens or logs (SCOPE-10: the Radio task finds the signals as it sweeps,
+//! `ferrite_core::scopetrig`). ◀▶ move the marker, the knob moves the centre, digits
 //! type it, OK tunes the active slot to the marker, MENU opens the scope options (MENU 0 3 1).
 //!
 //! Bars are redrawn 40 px at a time when their levels change (SCOPE-7). The waterfall keeps no history in
@@ -46,8 +47,6 @@ const BOX_Y: i32 = 224;
 const INFO_Y: i32 = 272;
 /// Region 8: which layout is on the screen (the waterfall on or off).
 const R_LAYOUT: usize = 8;
-/// A trigger listen that hears nothing within this gives up and sweeps again (SCOPE-10).
-const TRIGGER_WAIT_MS: u32 = 2000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Scope {
@@ -57,14 +56,12 @@ pub struct Scope {
     pub listen: u8,
     /// The bar being listened to (the centre doesn't move while listening).
     pub at: u8,
-    /// The last sweep's strongest bar (255 none), sweeps in a row with it over the trigger line, the last sweep
-    /// counted, and whether a trigger listen has heard its squelch open (it ends when it closes) and since when
-    /// (app time in 16 ms).
+    /// The last sweep's strongest bar (255 none).
     pub peak: u8,
-    pub run: u8,
+    /// SCOPE-10: the trigger's signals as last seen in the Radio task's report, once seen (`synced`: what was
+    /// found before the screen opened isn't news).
     pub seen: u8,
-    pub heard: bool,
-    pub since: u16,
+    pub synced: bool,
 }
 
 /// Bars in a sweep (0 3 1 1, SCOPE-9).
@@ -81,7 +78,7 @@ pub fn step_of(app: &App) -> u16 {
 pub fn open(app: &mut App) -> Screen {
     let f = app.slot(app.active).freq();
     app.radio.centre = f; // MODE-2: the reconciler starts the sweep here
-    Screen::Scope(Scope { marker: (bars_n(app) / 2) as u8, listen: 0, at: 0, peak: 255, run: 0, seen: 0, heard: false, since: 0 })
+    Screen::Scope(Scope { marker: (bars_n(app) / 2) as u8, listen: 0, at: 0, peak: 255, seen: 0, synced: false })
 }
 
 /// A new centre or setting while the scope runs; [`App::reconcile_mode`] starts it otherwise (MODE-2).
@@ -97,6 +94,17 @@ pub(crate) fn send_sweep(app: &mut App, centre: Freq10) {
     let (step, bars, dwell) = (step_of(app), bars_n(app) as u8, app.set.scope_dwell.clamp(1, 100));
     app.out.push(RadioCmd::ScopeCfg { bars, dwell, strip: false });
     app.out.push(RadioCmd::Sweep { centre, step, on: true });
+}
+
+/// SCOPE-10: the trigger's line, action and listen mode to the Radio task when one has changed (a long digit, \*,
+/// MENU 0 3 1 4) or the scope starts: [`App::reconcile_mode`] calls it while the scope runs.
+pub(crate) fn send_trigger(app: &mut App) {
+    let (line, act, mode) = (app.set.scope_line.min(9), app.set.scope_trig % 3, app.set.scope_mode % 3);
+    let code = line | act << 4 | mode << 6;
+    if code != app.radio.scope_trig_sent {
+        app.radio.scope_trig_sent = code;
+        app.out.push(RadioCmd::ScopeTrigger { line, act, mode });
+    }
 }
 
 /// The frequency of bar i of n.
@@ -178,7 +186,7 @@ impl Scope {
     }
 
     fn sweeping(self) -> Self {
-        Scope { listen: 0, at: 0, run: 0, heard: false, ..self }
+        Scope { listen: 0, at: 0, ..self }
     }
 }
 
@@ -246,7 +254,7 @@ impl View for Scope {
                     let i = if which == 1 { Some(m as u8) } else { (self.peak != 255).then_some(self.peak) };
                     if let Some(i) = i {
                         listen(app, bar_freq(centre, step, n, i as i32));
-                        app.screen = Screen::Scope(Scope { listen: which, at: i, run: 0, ..self });
+                        app.screen = Screen::Scope(Scope { listen: which, at: i, ..self });
                     }
                 }
             }
@@ -258,9 +266,8 @@ impl View for Scope {
                 app.show_toast(b"Mode", MODES[app.set.scope_mode as usize].as_bytes(), false);
             }
             (Key::Digit(d), Long) => {
-                // The trigger line: 1 low to 9 high, 0 clears it (SCOPE-3).
+                // The trigger line: 1 low to 9 high, 0 clears it (SCOPE-3); the Radio task has it at once (SCOPE-10).
                 app.set.scope_line = d;
-                app.screen = Screen::Scope(Scope { run: 0, ..self });
             }
             (Key::Digit(d), Short) => app.open_screen(Screen::Entry(Entry::new(EntryFor::ScopeCentre, Some(d)))),
             (Key::Exit, Short) if self.listen != 0 => {
@@ -297,35 +304,30 @@ impl View for Scope {
         }
     }
 
-    /// The trigger (SCOPE-10): after 3 sweeps in a row with the strongest bar over the line, listen to it (until
-    /// its squelch closes) or log it.
+    /// The trigger (SCOPE-10, this build's change: see `ferrite_core::scopetrig`, which the Radio task runs as it
+    /// sweeps): each signal it finds over the line is counted in its report. Monitor: it listens there at once, and
+    /// the screen shows that listen (the bar green, BACK to stop) until the Radio task sweeps on, 1.2 s after the
+    /// level last held. Log: a toast, once a signal (the event log's store for it isn't built yet).
     fn tick(self, app: &mut App, live: &LiveAll) {
-        let ModeLive::Scope { centre, bars, n, sweeps, open, .. } = live.mode else { return };
+        let ModeLive::Scope { centre, bars, n, listen: on_one, trig, at, .. } = live.mode else { return };
         let n = (n as usize).clamp(1, SCOPE_BARS);
-        let (floor, pk) = floor_peak(&bars[..n]);
+        let (_, pk) = floor_peak(&bars[..n]);
         let mut s = Scope { peak: pk.unwrap_or(255), ..self };
-        if s.listen == 3 {
-            if open {
-                s.heard = true;
-            } else if s.heard || ((app.now >> 4) as u16).wrapping_sub(s.since) as u32 * 16 > TRIGGER_WAIT_MS {
-                listen(app, 0);
-                s = s.sweeping();
-            }
-        } else if s.listen == 0 && sweeps != s.seen {
-            s.seen = sweeps;
-            let (trig, line) = (app.set.scope_trig, app.set.scope_line);
-            let over = pk.filter(|&p| line != 0 && bar_h(bars[p as usize], floor) >= line_h(line));
-            s.run = if over.is_some() { s.run.saturating_add(1) } else { 0 };
-            if let (Some(p), 3) = (over.filter(|_| trig != 0), s.run) {
-                let f = bar_freq(centre, step_of(app), n, p as i32);
-                if trig == 1 {
-                    listen(app, f);
-                    s = Scope { listen: 3, at: p, heard: false, since: (app.now >> 4) as u16, ..s };
-                } else {
-                    // Log: the event log's store isn't built yet; until then the toast is the record.
+        if !s.synced {
+            (s.seen, s.synced) = (trig, true);
+        } else if trig != s.seen {
+            s.seen = trig;
+            match app.set.scope_trig % 3 {
+                // the Radio task listens there now, unless SIDE1 or SIDE2 picked a listen meanwhile
+                ferrite_core::scopetrig::MONITOR if on_one && s.listen == 0 => s = Scope { listen: 3, at: at.min(n as u8 - 1), ..s },
+                ferrite_core::scopetrig::LOG => {
+                    let f = bar_freq(centre, step_of(app), n, at as i32);
                     app.show_toast(b"Over the line", w::freq3(f).as_bytes(), false);
                 }
+                _ => {}
             }
+        } else if s.listen == 3 && !on_one {
+            s = s.sweeping(); // the Radio task swept on: the signal went
         }
         if s != self && app.screen == Screen::Scope(self) {
             app.screen = Screen::Scope(s);
@@ -618,5 +620,19 @@ mod floor_tests {
         let (nf, _) = floor_peak(&noisy);
         assert_eq!(bar_h(46, floor), bar_h(96, nf), "the same rise above the floor, the same height");
         assert_eq!(bar_h(255, 0), H, "capped at the graph");
+    }
+
+    /// SCOPE-10: the Radio task's line (`scopetrig::line_db` over the floor) is the line drawn: a bar reaches the
+    /// drawn line exactly when its level is that far over the floor, at every step of the line.
+    #[test]
+    fn scope_10_line_is_the_drawn_line() {
+        for line in 1..=9u8 {
+            for floor in [1u8, 40, 90] {
+                for v in floor..=255 {
+                    let drawn = bar_h(v, floor) >= line_h(line);
+                    assert_eq!(drawn, v as u16 >= floor as u16 + ferrite_core::scopetrig::line_db(line) as u16, "line {line}, floor {floor}, level {v}");
+                }
+            }
+        }
     }
 }

@@ -76,6 +76,10 @@ enum Fake {
     Acars(Freq10),
     /// D-STAR (DSTAR-2): the active slot's frequency, for the decoder.
     Dstar(Freq10),
+    /// Radiosondes (SONDE-2): the screen's frequency, for the decoder.
+    Sonde(Freq10),
+    /// The CW keyer (CW-2): its report is the keyer's own ([`FakeRadio::cw`]).
+    Cw,
 }
 
 /// Carriers the scope and counter "hear": frequency and level (dBm).
@@ -136,8 +140,18 @@ pub struct FakeRadio {
     active: u8,
     last_step: f32,
     mode: Fake,
-    /// The scope's bars and dwell ([`RadioCmd::ScopeCfg`]).
-    scope_cfg: (u8, u8),
+    /// The scope's bars and dwell ([`RadioCmd::ScopeCfg`]), and whether it is home's strip (no trigger).
+    scope_cfg: (u8, u8, bool),
+    /// SCOPE-10: the trigger as the Radio task runs it (`ferrite_core::scopetrig`) on the made-up levels: its line,
+    /// action and mode, its state, each point's last reading, the points swept since the sweep started, the signals
+    /// found so far and the last one's bar.
+    scope_trig: (u8, u8, u8),
+    trig: ferrite_core::scopetrig::Trigger,
+    scope_last: [u8; SCOPE_BARS],
+    scope_pos: u64,
+    fired: (u8, u8),
+    /// DIAG-3: the receive diagnostics page is open: made-up readings for the active slot, as the Radio task reports.
+    diag: Option<ferrite_core::rxdiag::RxDiag>,
     /// Each slot's power level (0 Low, 1 Mid, 2 High; 3 = HF mode), for the duty limit's weighting (TX-38).
     power: [u8; 4],
     /// Slots at squelch 0: the noise floor holds them open, as on the radio.
@@ -183,6 +197,23 @@ pub struct FakeRadio {
     /// time (s), as the Radio task plays it.
     dtmf: (u8, u8),
     dialling: Option<f32>,
+    /// CW-2 to CW-6: the keyer as the Radio task runs it (`ferrite_core::keyer`), stepped every ms of fake time with
+    /// the paddles a test scripts ([`FakeRadio::paddles`]); on air its key-ups and unkeys go through the fake's own.
+    cw: Option<FakeCw>,
+    /// Paddle presses scripted by a test: (from, to) ms of fake time, PTT (a) and SIDE1 (b) held then.
+    pub paddles: std::vec::Vec<(u32, u32, bool, bool)>,
+    /// The keyer's key-ups (CW-2: never in practice).
+    pub cw_keyups: u32,
+}
+
+/// The keyer in the fake (CW-2 to CW-6), the Radio task's own decisions (`ferrite_core::keyer::Cw`): its report,
+/// the last ms it was stepped to, and the slot it keys on air.
+#[derive(Clone, Copy)]
+struct FakeCw {
+    cw: ferrite_core::keyer::Cw,
+    live: ferrite_core::keyer::CwLive,
+    at: u32,
+    slot: u8,
 }
 
 /// The fake decoder's warning, heard 8 s after a slot settles on a weather channel (162.400-162.550 MHz).
@@ -225,7 +256,13 @@ impl FakeRadio {
             active: 0,
             last_step: 0.0,
             mode: Fake::Off,
-            scope_cfg: (60, 10),
+            scope_cfg: (60, 10, false),
+            scope_trig: (0, 0, 0),
+            trig: ferrite_core::scopetrig::Trigger::OFF,
+            scope_last: [0; SCOPE_BARS],
+            scope_pos: 0,
+            fired: (0, 0),
+            diag: None,
             power: [2; 4],
             sq0: 0,
             carrier_on: 0,
@@ -250,10 +287,14 @@ impl FakeRadio {
             burst: None,
             dtmf: (100, 30),
             dialling: None,
+            cw: None,
+            paddles: std::vec::Vec::new(),
+            cw_keyups: 0,
         }
     }
 
-    fn ms(&self) -> u32 {
+    /// The fake's time, ms (the paddle scripts' clock).
+    pub fn ms(&self) -> u32 {
         (self.now * 1000.0) as u32
     }
 
@@ -403,17 +444,29 @@ impl FakeRadio {
                 };
                 self.scan_out(i, o);
             }
-            RadioCmd::ScopeCfg { bars, dwell, .. } => self.scope_cfg = (bars, dwell),
+            RadioCmd::ScopeCfg { bars, dwell, strip } => self.scope_cfg = (bars, dwell, strip),
             RadioCmd::Sweep { centre, step, on } => {
-                let (n, dwell) = self.scope_cfg;
+                let (n, dwell, strip) = self.scope_cfg;
                 let off = self.fm_t0.map_or(Fake::Off, |t0| Fake::Fm { t0 }); // the broadcast beside it plays on
+                // SCOPE-10: a fresh sweep, its trigger from the last settings (none on home's strip)
+                let (line, act, _) = self.scope_trig;
+                self.trig = if strip { ferrite_core::scopetrig::Trigger::OFF } else { ferrite_core::scopetrig::Trigger::new(line, act) };
+                (self.scope_last, self.scope_pos) = ([0; SCOPE_BARS], 0);
                 self.set(if on { Fake::Scope { centre, step, n, dwell, t0: self.now, listen: 0, tl: 0.0 } } else { off })
             }
             RadioCmd::ScopeListen { freq, .. } => {
+                self.trig.stop(); // the user's listen ends a triggered one's hold
                 if let Fake::Scope { listen, tl, .. } = &mut self.mode {
                     (*listen, *tl) = (freq, self.now);
                 }
             }
+            RadioCmd::ScopeTrigger { line, act, mode } => {
+                self.scope_trig = (line, act, mode);
+                if !self.scope_cfg.2 {
+                    self.trig.set(line, act);
+                }
+            }
+            RadioCmd::RxDiag(on) => self.diag = on.then(Default::default),
             RadioCmd::ToneSearch { on, .. } => self.set(if on { Fake::Tone { t0: self.now } } else { Fake::Off }),
             RadioCmd::Counter(on) => self.set(if on { Fake::Counter { t0: self.now } } else { Fake::Off }),
             RadioCmd::Broadcast(BroadcastCmd::Fm(f)) => {
@@ -470,9 +523,31 @@ impl FakeRadio {
                 }
             }
             RadioCmd::Crossband(None) => self.set(Fake::Off),
-            RadioCmd::SatRx(0) | RadioCmd::AcarsRx(0) | RadioCmd::DstarRx(0) => self.set(Fake::Off),
+            RadioCmd::SatRx(0) | RadioCmd::AcarsRx(0) | RadioCmd::DstarRx(0) | RadioCmd::SondeRx(0) => self.set(Fake::Off),
             RadioCmd::AcarsRx(f) => self.set(Fake::Acars(f)),
             RadioCmd::DstarRx(f) => self.set(Fake::Dstar(f)),
+            RadioCmd::SondeRx(f) => self.set(Fake::Sonde(f)),
+            RadioCmd::Keyer { wpm: 0, .. } => self.cw_off(),
+            RadioCmd::Keyer { wpm, flags, .. } => {
+                let cfg = ferrite_core::keyer::Cfg::from_flags(wpm, flags);
+                let air = flags & ferrite_core::keyer::AIR != 0;
+                match &mut self.cw {
+                    Some(c) => {
+                        if air && !c.cw.air() {
+                            c.slot = ferrite_core::keyer::air_slot(flags);
+                        }
+                        // CW-6: back to practice with a carrier the keyer has up: a cut
+                        if c.cw.set(cfg, air, &mut c.live).cut && self.live.tx.keyed {
+                            self.unkey();
+                        }
+                    }
+                    None => {
+                        let at = self.ms();
+                        self.set(Fake::Cw);
+                        self.cw = Some(FakeCw { cw: ferrite_core::keyer::Cw::new(cfg), live: Default::default(), at, slot: 0 });
+                    }
+                }
+            }
             RadioCmd::SatRx(_) if !matches!(self.mode, Fake::Sat { .. }) => self.set(Fake::Sat { up: 0 }),
             RadioCmd::SatUp(f) => {
                 if let Fake::Sat { up } = &mut self.mode {
@@ -553,37 +628,70 @@ impl FakeRadio {
         self.mode = m;
     }
 
+    /// SCOPE-10: the trigger as the Radio task runs it (`ferrite_core::scopetrig`), on the points the sweep passed
+    /// since the last step (a confirmation reads the same level again: the fake's levels hold for a dwell), or a
+    /// triggered listen's hold on the level there. Returns the scope's listen, its start and the sweep's start, moved
+    /// on by the time a triggered listen held it.
+    fn scope_trigger(&mut self, t: f32, (centre, step, n, rate): (Freq10, u16, usize, f32), mut t0: f32, mut listen: Freq10, mut tl: f32) -> (Freq10, f32, f32) {
+        use ferrite_core::scopetrig::{Seen, MONITOR};
+        let ms = (t * 1000.0) as u32;
+        if listen != 0 {
+            if self.trig.listening() {
+                let lv = scope_level(listen, centre, step, t);
+                if !self.trig.hold(lv, ms) {
+                    self.scope_last[self.trig.at() as usize % SCOPE_BARS] = lv;
+                    (t0, listen) = (t0 + (t - tl), 0); // on from where it was
+                }
+            }
+        } else {
+            let target = ((t - t0) * rate * n as f32) as u64;
+            self.scope_pos = self.scope_pos.max(target.saturating_sub(n as u64));
+            while self.scope_pos < target {
+                let i = (self.scope_pos % n as u64) as usize;
+                self.scope_pos += 1;
+                let lv = scope_level(scope_point(centre, step, n, i), centre, step, t);
+                let before = if i > 0 { self.scope_last[i - 1] } else { 0 };
+                let mut seen = self.trig.point(i as u8, lv, self.scope_last[i], before);
+                self.scope_last[i] = lv;
+                while seen == Seen::Again {
+                    seen = self.trig.point(i as u8, lv, 0, 0);
+                }
+                if i == n - 1 {
+                    self.trig.swept(&self.scope_last[..n]);
+                }
+                if seen == Seen::Fire {
+                    self.fired = (self.fired.0.wrapping_add(1), i as u8);
+                    if self.scope_trig.1 == MONITOR {
+                        (listen, tl) = (scope_point(centre, step, n, i), t);
+                        self.trig.listen(ms);
+                        break;
+                    }
+                }
+            }
+        }
+        if let Fake::Scope { t0: a, listen: b, tl: c, .. } = &mut self.mode {
+            (*a, *b, *c) = (t0, listen, tl);
+        }
+        (listen, tl, t0)
+    }
+
     /// The exclusive mode's report at t seconds.
     fn mode_step(&mut self, t: f32) {
-        let noise = |x: f32| -122.0 + (x * 12.9).sin() * 3.0 + (x * 3.3).cos() * 2.0;
         self.live.mode = match self.mode {
             Fake::Off => ModeLive::Off,
             Fake::Scope { centre, step, n, dwell, t0, listen, tl } => {
-                // Which chip (and relay state) a frequency needs: HF on chip 1 with the relay, VHF chip 0, UHF
-                // chip 1; points needing another than the centre's are blank (SCOPE-5).
-                let chip = |f: Freq10| if f < mhz(18) { 3 } else if f < mhz(64) { 2 } else if f < mhz(300) { 0 } else { 1 };
-                let tt = if listen != 0 { tl } else { t };
                 let n = (n as usize).clamp(1, SCOPE_BARS);
-                let mut bars = [0u8; SCOPE_BARS];
-                for (i, b) in bars[..n].iter_mut().enumerate() {
-                    let fi = centre as i64 + (i as i64 - n as i64 / 2) * step as i64;
-                    if fi <= 0 || chip(fi as Freq10) != chip(centre) {
-                        continue;
-                    }
-                    let f = fi as f32;
-                    let mut lv = noise(f / 1000.0 + tt * 0.7);
-                    for (cf, l) in CARRIERS {
-                        let d = (f - cf as f32).abs() / step.max(1) as f32;
-                        if d < 1.5 {
-                            lv = lv.max(l - d * 14.0 + (tt * 2.1 + cf as f32).sin() * 3.0);
-                        }
-                    }
-                    *b = (lv + 160.0).clamp(1.0, 255.0) as u8;
-                }
                 // Sweeps a second: n points at the dwell plus about 0.3 ms each to retune.
                 let rate = 1000.0 / (n as f32 * (dwell.max(1) as f32 / 10.0 + 0.3)).max(50.0);
+                let (listen, tl, t0) = self.scope_trigger(t, (centre, step, n, rate), t0, listen, tl);
+                let tt = if listen != 0 { tl } else { t };
+                let mut bars = [0u8; SCOPE_BARS];
+                for (i, b) in bars[..n].iter_mut().enumerate() {
+                    *b = scope_level(scope_point(centre, step, n, i), centre, step, tt);
+                }
                 let open = listen != 0 && CARRIERS.iter().any(|&(cf, _)| (cf as i64 - listen as i64).abs() < 1_250);
-                ModeLive::Scope { centre, bars, n: n as u8, sweeps: ((tt - t0) * rate) as u8, listen, open }
+                let (trig, at) = self.fired;
+                ModeLive::Scope { centre, bars, n: n as u8, sweeps: ((tt - t0) * rate) as u8, listen: listen != 0, open, trig, at }
             }
             Fake::Tone { t0 } => ModeLive::Probe { freq: 0, rssi: -84, tone: if t - t0 > 2.5 { 1000 } else { 0 } },
             Fake::Counter { t0 } => {
@@ -610,7 +718,7 @@ impl FakeRadio {
                 }
                 let (rssi, snr, stereo) = st.map_or((8, 2, false), |s| (s.3 + ((t * 1.3).sin() * 2.0) as u8, s.4, s.5));
                 let pty = st.filter(|_| t - t0 >= 0.4).map_or(0, |s| s.6); // with the station name
-                ModeLive::Fm { freq: self.fm, ps, rt, rssi, snr, stereo, pty, heard }
+                ModeLive::Fm { freq: self.fm, ps, rt, rssi, snr, stereo, pty, heard, diag: Default::default() }
             }
             Fake::Hf { t0, freq, mode } => {
                 let p = ((t - t0) / 2.0 * 100.0) as u32;
@@ -634,6 +742,8 @@ impl FakeRadio {
             }
             Fake::Acars(freq) => ModeLive::Acars { freq, rssi: -110, open: false },
             Fake::Dstar(freq) => ModeLive::Dstar { freq, rssi: -110, open: false },
+            Fake::Sonde(freq) => ModeLive::Sonde { freq, rssi: -104, open: false },
+            Fake::Cw => ModeLive::Cw(self.cw.map_or_else(Default::default, |c| c.live)),
         };
         // Transmit: speech, the mic level wandering 30-85%.
         if self.live.tx.keyed {
@@ -658,6 +768,75 @@ impl FakeRadio {
         if o.ended {
             (s.scanning, s.held) = (false, o.hit.is_some()); // SCAN-28
             self.chans.off(i);
+        }
+    }
+
+    /// The keyer's screen left (or its lease ran out): a carrier it keyed dropped at once.
+    fn cw_off(&mut self) {
+        if self.cw.take().is_some_and(|c| c.cw.end()) && self.live.tx.keyed {
+            self.unkey();
+        }
+        if matches!(self.mode, Fake::Cw) {
+            self.set(Fake::Off);
+        }
+    }
+
+    /// The paddles at `t` ms as the test scripted them.
+    fn paddle_at(&self, t: u32) -> (bool, bool) {
+        self.paddles.iter().filter(|p| (p.0..p.1).contains(&t)).fold((false, false), |k, p| (k.0 || p.2, k.1 || p.3))
+    }
+
+    /// CW-3: the keyer stepped every ms up to `now`, as the Radio task's wait steps it.
+    fn cw_step(&mut self, now: u32) {
+        use ferrite_core::keyer::Act;
+        let Some(mut c) = self.cw else { return };
+        let from = c.at.max(now.saturating_sub(60_000)); // a long jump of fake time: its last minute
+        for t in from + 1..=now {
+            let (a, b) = self.paddle_at(t);
+            while let Some(act) = c.cw.step(t, a, b, self.live.tx.keyed, &mut c.live) {
+                match act {
+                    Act::KeyUp => {
+                        self.key(c.slot, Kind::Voice);
+                        self.cw_keyups += 1;
+                        c.cw.key_up(t, self.live.tx.keyed, &mut c.live);
+                    }
+                    Act::Unkey => {
+                        self.unkey();
+                        c.cw.unkeyed();
+                    }
+                    Act::Side(_) | Act::Tone(_) | Act::Practice => {}
+                }
+            }
+        }
+        c.at = now;
+        self.cw = Some(c);
+    }
+
+    /// CW-4: a test's operator keys `text` from `at` ms of fake time at `wpm`: on an iambic keyer each element's paddle
+    /// pressed from half a unit before its start (in the space before, inside a character) to half a unit after;
+    /// on a straight key, held for each element's length. The PARIS gaps between.
+    pub fn paddle_text(&mut self, at: u32, text: &[u8], wpm: u8, straight: bool) {
+        let u = ferrite_core::keyer::unit_ms(wpm);
+        let mut t = at;
+        for (i, &c) in text.iter().enumerate() {
+            if c == b' ' {
+                t += 6 * u;
+                continue;
+            }
+            if i > 0 && text[i - 1] != b' ' {
+                t += 2 * u;
+            }
+            let Some(code) = ferrite_core::morse::encode(c) else { continue };
+            for (k, dah) in ferrite_core::morse::elements(code).enumerate() {
+                let len = if dah { 3 * u } else { u };
+                let press = if straight {
+                    (t, t + len, true, false)
+                } else {
+                    (if k > 0 { t - u / 2 } else { t }, t + u / 2, !dah, dah)
+                };
+                self.paddles.push(press);
+                t += len + u;
+            }
         }
     }
 
@@ -694,6 +873,7 @@ impl FakeRadio {
         if self.seq.tick(&TX_CFG, true, &mut self.path, now, &mut Steps::default()).is_some_and(|e| e != txseq::Event::PreAlert) {
             self.live.tx.keyed = false;
         }
+        self.cw_step(now);
         self.mode_step(t);
         // XB-13, WATCH-9, SCAN-8: while the crossband repeater runs, watch and scans pause where they are (the
         // Radio task gives both chips to the repeater).
@@ -768,6 +948,33 @@ impl FakeRadio {
             s.relay = out.cancelled && self.watch & 1 << i != 0 && relay(s.freq) != active_relay; // WATCH-11
             s.heard_tone = self.hint.filter(|h| h.0 as usize == i).map_or(0, |h| h.1);
         }
+        // DIAG-2 to DIAG-4: the diagnostics page's readings for the active slot, as the Radio task makes them (not
+        // while a mode has the receivers or keyed): a carrier's noise and glitch low, the band's high; the
+        // calibration's usual thresholds; why it is or isn't heard from the audio decision's own facts.
+        if let Some(prev) = self.diag.filter(|_| matches!(self.mode, Fake::Off | Fake::Fm { .. }) && !self.live.tx.keyed) {
+            use ferrite_core::rxdiag::{By, Facts, RxDiag, Tone};
+            let a = self.active;
+            let bit = 1u8 << a;
+            let on = carrier(a as usize, &self.live.slots[a as usize]).0;
+            let open = self.watcher.open(a) || self.monitor & bit != 0;
+            let wob = |k: f32| (t * k).sin();
+            let home = ferrite_core::audioout::Home { tuned: out.chip, toned: [true; 2], watch_audio: out.audio, hold: out.hold, monitor: self.monitor, user_mute: self.mute, user_off: self.slot_off, active: a, ..Default::default() };
+            let d = RxDiag {
+                reads: prev.reads.wrapping_add(1),
+                noise: if on { 8.0 + wob(2.7) * 3.0 } else { 58.0 + wob(1.9) * 5.0 } as u8,
+                glitch: if on { 1.0 + wob(3.1) } else { 20.0 + wob(2.3) * 6.0 } as u8,
+                by: if self.monitor & bit != 0 { By::Monitor } else if sq0 & bit != 0 { By::Level0 } else { By::Chip },
+                open,
+                tone: if open { Tone::Heard } else { Tone::Missing },
+                why: ferrite_core::rxdiag::why(&Facts { home, slot: a, open, bcast_off: off & bit != 0, ..Default::default() }),
+                rssi_open: 84,
+                rssi_close: 80,
+                noise_open: 30,
+                noise_close: 45,
+            };
+            self.diag = Some(d);
+            self.live.mode.set_diag(d);
+        }
     }
 }
 
@@ -789,6 +996,30 @@ fn range_of(preset: Option<(Freq10, Freq10, Freq10)>, skips: &[Freq10], f: Freq1
         Some((lo, hi, step)) => Range { lo, hi, step, skipped: skips },
         None => scan_range(f),
     }
+}
+
+/// The frequency of the scope's point `i` of `n` around `centre` (0: below 0 Hz).
+fn scope_point(centre: Freq10, step: u16, n: usize, i: usize) -> Freq10 {
+    (centre as i64 + (i as i64 - n as i64 / 2) * step as i64).max(0) as Freq10
+}
+
+/// What the scope reads at `f` at `tt` seconds (dBm + 160): the band's noise, and the carriers a step either side
+/// of theirs; 0 (blank) where the frequency needs another chip or relay state than the centre's (SCOPE-5): HF on
+/// chip 1 with the relay, VHF chip 0, UHF chip 1.
+fn scope_level(f: Freq10, centre: Freq10, step: u16, tt: f32) -> u8 {
+    let chip = |f: Freq10| if f < mhz(18) { 3 } else if f < mhz(64) { 2 } else if f < mhz(300) { 0 } else { 1 };
+    if f == 0 || chip(f) != chip(centre) {
+        return 0;
+    }
+    let x = f as f32 / 1000.0 + tt * 0.7;
+    let mut lv = -122.0 + (x * 12.9).sin() * 3.0 + (x * 3.3).cos() * 2.0;
+    for (cf, l) in CARRIERS {
+        let d = (f as f32 - cf as f32).abs() / step.max(1) as f32;
+        if d < 1.5 {
+            lv = lv.max(l - d * 14.0 + (tt * 2.1 + cf as f32).sin() * 3.0);
+        }
+    }
+    (lv + 160.0).clamp(1.0, 255.0) as u8
 }
 
 /// Where `f` is in its scan range.

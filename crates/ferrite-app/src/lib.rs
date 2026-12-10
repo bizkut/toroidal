@@ -48,6 +48,7 @@ pub mod sstv;
 pub mod acars;
 pub mod dstar;
 pub mod dstar_gps;
+pub mod sonde;
 pub mod screens;
 pub mod slotctl;
 pub mod settings;
@@ -1390,6 +1391,11 @@ impl App {
         }
         self.screen.raw(self, Some(key), None, true);
         if let Key::Ptt(k) = key {
+            // CW-3: on the CW keyer's screen PTT is the paddle the Radio task reads itself: no key-up, compose or
+            // pages from here (and PTT B does nothing)
+            if ferrite_core::keyer::BUILT && matches!(self.screen, Screen::Cw(_)) {
+                return;
+            }
             // HOME-17 (safety): a PTT pressed while the quick menu was up never keys, even after the menu closed,
             // until it has been let go (a second down without an up, a bounce, is the same press).
             if self.ptt_block & screens::qmenu::ptt_bit(k) != 0 {

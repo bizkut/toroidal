@@ -102,7 +102,7 @@ pub fn decode(d: u64, cur: &mut Parms, prev: &mut Parms) -> Option<Tone> {
         | bit(d, 45);
     let b4 = bit(d, 17) << 6 | bit(d, 18) << 5 | bit(d, 19) << 4 | bit(d, 20) << 3 | bit(d, 21) << 2 | bit(d, 46) << 1 | bit(d, 47);
     let (p24, p58) = (&PRBA24[b3], &PRBA58[b4]);
-    let gm = [0.0, p24[0], p24[1], p24[2], p58[0], p58[1], p58[2], p58[3]];
+    let gm = [0.0, p24[0] as f32 / 16.0, p24[1] as f32 / 16.0, p24[2] as f32 / 16.0, p58[0], p58[1], p58[2], p58[3]];
     let mut ri = [0f32; 8];
     for (i, r) in ri.iter_mut().enumerate() {
         let mut sum = 0f32;

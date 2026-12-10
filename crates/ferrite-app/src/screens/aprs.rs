@@ -1,7 +1,7 @@
 //! APRS heard (MENU 0 5 1; manual chapter 25, APRS-3 to APRS-5; AprsHeard mock-up) and one station
 //! (OK on a station; AprsStation mock-up): C3, C4. The heard list lives in the APRS task's RAM (APRS-4) and
 //! is read a row at a time. Distances and bearings are from the GPS fix; a station without a position shows
-//! "no position" and a dash (APRS-5).
+//! "no position" and a dash (APRS-5). ◀▶ turn the list to its radar page and back ([`super::radar`], RADAR-1).
 //!
 //! On the station: OK writes it a message, # saves it as a waypoint, ▲▼ step through the list.
 //!
@@ -45,6 +45,9 @@ pub struct Aprs {
     pub station: bool,
     /// APRS-3.1: the selected station, as [`call_key`] (0: not taken yet), followed when the list reorders.
     pub call: u16,
+    /// RADAR-1: 0 the list; else the radar page, with [`super::radar`]'s bits (`ON`, and as last drawn `HERE`,
+    /// `PICK`). Kept under the station page, so BACK there returns to the page it was opened from.
+    pub radar: u8,
 }
 
 /// APRS-3.1, APRS-59.9: a callsign as 16 bits for a screen to know its station by (never 0).
@@ -73,7 +76,7 @@ impl Cursor {
 impl Aprs {
     /// Station `i` of the heard list, `call`, on its page (C4).
     pub fn station_at(i: u16, call: &[u8]) -> Aprs {
-        Aprs { cur: Cursor { sel: i, top: i }, station: true, call: call_key(call) }
+        Aprs { cur: Cursor { sel: i, top: i }, station: true, call: call_key(call), radar: 0 }
     }
 
     /// APRS-3.1: the selection follows its station when a station heard moves to the top of the list: the
@@ -99,21 +102,39 @@ impl Aprs {
 const ALL: fn(u16) -> bool = |_| true;
 
 impl View for Aprs {
+    /// RADAR-1: ◀▶ turn the list to the radar and back (as the GPS position page's, KEY-19); on a station they are
+    /// the knob ([`View::key`] passes them on).
+    fn own_arrows(self) -> bool {
+        true
+    }
+
     fn options(self, app: &mut App) -> bool {
         app.open_screen(if self.station { Of::Station } else { Of::Heard }.screen());
         true
     }
 
     fn name(self) -> &'static str {
-        if self.station { "APRS station" } else { "APRS heard" }
+        match (self.station, self.radar != 0) {
+            (true, _) => "APRS station",
+            (false, true) => "APRS radar",
+            (false, false) => "APRS heard",
+        }
     }
 
     fn mockup(self) -> Option<&'static str> {
-        Some(if self.station { "AprsStation.png" } else { "AprsHeard.png" })
+        match (self.station, self.radar != 0) {
+            (true, _) => Some("AprsStation.png"),
+            (false, true) => None,
+            (false, false) => Some("AprsHeard.png"),
+        }
     }
 
     fn title(self, _: &App, b: &mut Buf<10>) {
-        b.set(if self.station { b"APRS" } else { b"Heard" });
+        b.set(match (self.station, self.radar != 0) {
+            (true, _) => b"APRS".as_slice(),
+            (false, true) => b"Radar",
+            (false, false) => b"Heard",
+        });
     }
 
     fn key(self, app: &mut App, e: KeyEvent, store: &impl ChannelStore) {
@@ -123,13 +144,16 @@ impl View for Aprs {
         if this != self {
             app.screen = Screen::Aprs(this);
         }
-        let st = d.station(this.cur.sel);
         match (e.key, e.press) {
             (Key::Up | Key::Down, Short | Repeat) => this.knob(app, if e.key == Key::Up { -1 } else { 1 }, store),
-            (Key::Menu, Short) if !this.station && st.is_some() => app.screen = Screen::Aprs(Aprs { station: true, ..this }),
+            (Key::Left | Key::Right, Short | Repeat) if this.station => this.knob(app, if e.key == Key::Left { -1 } else { 1 }, store),
+            // RADAR-1, RADAR-3: ◀▶ turn the list's page, * and # the radar's range
+            (Key::Left | Key::Right, Short) => super::radar::turn(app, d, this),
+            (Key::Star | Key::Hash, Short) if super::radar::BUILT && !this.station && this.radar != 0 => super::radar::zoom(app, e.key == Key::Hash),
+            (Key::Menu, Short) if !this.station && d.station(this.cur.sel).is_some() => app.screen = Screen::Aprs(Aprs { station: true, ..this }),
             // OK on the station: a message to it (A16).
-            (Key::Menu, Short) => {
-                if let Some(s) = st {
+            (Key::Menu, Short) if this.station => {
+                if let Some(s) = d.station(this.cur.sel) {
                     let mut to = Buf::<9>::new();
                     to.set(s.call.as_bytes());
                     d.request(Op::Draft(Draft { to, ..d.draft() }));
@@ -145,7 +169,21 @@ impl View for Aprs {
 
     fn knob(self, app: &mut App, d: i32, store: &impl ChannelStore) {
         let data = store.data();
-        let cur = self.follow(data).cur.step(d, data.stations(), ROWS2, &ALL);
+        let me = self.follow(data);
+        if me.radar != 0 && !me.station {
+            // RADAR-4: through the stations drawn, nearest first
+            if !super::radar::BUILT {
+                return;
+            }
+            let Some(own) = data.fix().map(|f| f.pos) else { return };
+            let range = super::radar::range_m(app.set.units, super::radar::step_of(app));
+            if let Some((sel, call)) = super::radar::step(data, own, range, me.call, d) {
+                let cur = Cursor { sel, top: me.cur.top }.shown(data.stations(), ROWS2, &ALL);
+                app.screen = Screen::Aprs(Aprs { cur, call, ..me });
+            }
+            return;
+        }
+        let cur = me.cur.step(d, data.stations(), ROWS2, &ALL);
         let call = data.station_ram(cur.sel).map_or(0, |s| call_key(s.call.as_bytes()));
         app.screen = Screen::Aprs(Aprs { cur, call, ..self });
     }
@@ -161,10 +199,14 @@ impl View for Aprs {
     }
 
     fn hints(self, _: &App) -> Hints {
-        if self.station {
-            Hints::new(&[("OK", "Msg"), ("#", "Wpt"), ("Hold MENU", "Contact")]) // APRS-41: hold MENU: Save contact
-        } else {
-            Hints::new(&[(ARROWS_UD, "Move"), ("OK", "Open"), ("Hold MENU", "More")])
+        use super::radar::{HERE, PICK};
+        match (self.station, self.radar) {
+            (true, _) => Hints::new(&[("OK", "Msg"), ("#", "Wpt"), ("Hold MENU", "Contact")]), // APRS-41: hold MENU: Save contact
+            (false, 0) => Hints::new(&[("OK", "Open"), (ARROWS_LR, "Radar"), ("Hold MENU", "More")]),
+            // RADAR-3, RADAR-4: the keys that do something now (UI rule 9)
+            (false, r) if !super::radar::BUILT || r & HERE == 0 => Hints::new(&[(ARROWS_LR, "List"), ("BACK", "Back")]),
+            (false, r) if r & PICK == 0 => Hints::new(&[(ARROWS_LR, "List"), ("*/#", "Range"), ("BACK", "Back")]),
+            (false, _) => Hints::new(&[(ARROWS_LR, "List"), ("*/#", "Range"), ("OK", "Open")]),
         }
     }
 }
@@ -174,7 +216,14 @@ impl Aprs {
         let data = cx.store.data();
         // Each station its own page: one with fewer rows (no Mic-E status, a shorter message) left the last one's
         // bottom rows behind (Discord report, Dec 4, 2026). The list keeps one page as it moves.
-        app.page(lcd, (self.station, if self.station { self.call } else { 0 }));
+        app.page(lcd, (self.station, if self.station { self.call } else { (self.radar != 0) as u16 }));
+        if !self.station && self.radar != 0 {
+            if !super::radar::BUILT {
+                // RADAR-9: the bench build's page says it has no radar, and nothing else
+                return app.empty(lcd, b"Not in the bench build", b"No radar in this image");
+            }
+            return super::radar::draw(app, lcd, cx, self);
+        }
         // DISP-31: a station's age and its Message line change between clock minutes with the store untouched
         // (ferrite#508), so the station page is gated on what it draws: the station, with its age as shown
         let shown = data.station(self.cur.sel).filter(|_| self.station).map(|mut s| {

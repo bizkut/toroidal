@@ -92,6 +92,9 @@ pub mod radio {
     /// Battery Save asleep.
     pub const SLEEP: u8 = 18;
     pub const DSTAR: u8 = 19;
+    pub const SONDE: u8 = 20;
+    /// The CW keyer's step (CW-3): the paddles read, the keyer stepped, its tone or key-up carried out.
+    pub const CW: u8 = 21;
 }
 
 const TASKS: [&str; 5] = ["-", "ui", "storage", "link", "gps"];
@@ -103,9 +106,9 @@ const UI_STEPS: [&str; 21] = [
 ];
 const WORK_STEPS: [&str; 2] = ["wait", "work"];
 const IRQS: [&str; 4] = ["-", "radio", "dsp", "input"];
-const RADIO_STEPS: [&str; 20] = [
+const RADIO_STEPS: [&str; 22] = [
     "wait", "cmd", "tick", "hf", "sat", "acars", "xb", "tx", "scope", "counter", "tsearch", "squelch", "decoders", "scan",
-    "watch", "path", "audio", "apply", "sleep", "dstar",
+    "watch", "path", "audio", "apply", "sleep", "dstar", "sonde", "cw",
 ];
 
 fn name(names: &[&'static str], i: u8) -> &'static str {
@@ -147,7 +150,9 @@ mod tests {
         assert_eq!(names(marks(9, 9, 9, 99)), ["?", "?", "?", "?"]);
         assert_eq!(names(0), ["-", "-", "-", "wait"]);
         assert_eq!(names(marks(task::UI, ui::DRAW, irq::RADIO, radio::DSTAR))[3], "dstar");
-        assert_eq!(RADIO_STEPS.len(), radio::DSTAR as usize + 1);
+        assert_eq!(names(marks(task::UI, ui::DRAW, irq::RADIO, radio::SONDE))[3], "sonde");
+        assert_eq!(names(marks(task::UI, ui::DRAW, irq::RADIO, radio::CW))[3], "cw");
+        assert_eq!(RADIO_STEPS.len(), radio::CW as usize + 1);
         assert_eq!(UI_STEPS.len(), ui::CLOCK_STEP as usize + 9);
         assert_eq!(names(marks(task::UI, ui::CLOCK_STEP + 1, 0, 0))[1], "clock.crystal");
     }

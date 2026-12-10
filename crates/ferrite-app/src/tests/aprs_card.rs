@@ -873,7 +873,7 @@ fn heard_list_shows_stations_heard_while_open() {
     a.tick();
     a.s.request(crate::data::Op::ClearHeard);
     assert_eq!(a.s.stations(), 0);
-    a.app.open_screen(Screen::Aprs(Aprs { cur: Cursor::default(), station: false, call: 0 }));
+    a.app.open_screen(Screen::Aprs(Aprs { cur: Cursor::default(), station: false, call: 0, radar: 0 }));
     let mut fb = FrameBuffer::new();
     a.app.render(&mut fb, &a.live, &Device::default(), &a.s);
     let same_as_fresh = |a: &mut A, fb: &FrameBuffer, what: &str| {
