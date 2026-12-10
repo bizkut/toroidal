@@ -92,8 +92,8 @@ impl Radio {
     }
 
     /// HF-19: the SI4732 in SSB (USB, LSB; CW as USB [`ferrite_core::ssb::CW_PITCH_HZ`] low): powered up with the
-    /// patch and the patch streamed in when it isn't in SSB yet (HF-3's progress), then tuned to the whole kHz
-    /// with the rest on the BFO; a move within the same kHz and sideband only sets the BFO.
+    /// patch and the patch streamed in when it isn't in SSB yet (HF-3's progress), then tuned to its 28 kHz grid
+    /// point with the rest on the BFO (HF-19.1); a move that keeps the grid point and sideband only sets the BFO.
     async fn si_ssb(&mut self, freq: Freq10, mode: u8) -> Result<(), si4732::Error> {
         let d = &mut BusyDelay;
         let (khz, usb, bfo) = ferrite_core::ssb::tune(freq, mode == MODE_USB, mode == MODE_CW);
@@ -136,6 +136,8 @@ impl Radio {
                 Timer::after_millis(10).await;
             }
             self.ssb_at = Some((khz, usb));
+            // HF-19.1: the gain again after a retune, as the ATS Mini's firmware does (ferrite#368)
+            self.si.agc(SiOpts::agc_index(self.si_opts.am_agc, 37), d)?;
         }
         self.si.bfo(bfo, d)
     }
