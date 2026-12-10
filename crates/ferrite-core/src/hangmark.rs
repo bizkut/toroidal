@@ -91,6 +91,7 @@ pub mod radio {
     pub const APPLY: u8 = 17;
     /// Battery Save asleep.
     pub const SLEEP: u8 = 18;
+    pub const DSTAR: u8 = 19;
 }
 
 const TASKS: [&str; 5] = ["-", "ui", "storage", "link", "gps"];
@@ -102,9 +103,9 @@ const UI_STEPS: [&str; 21] = [
 ];
 const WORK_STEPS: [&str; 2] = ["wait", "work"];
 const IRQS: [&str; 4] = ["-", "radio", "dsp", "input"];
-const RADIO_STEPS: [&str; 19] = [
+const RADIO_STEPS: [&str; 20] = [
     "wait", "cmd", "tick", "hf", "sat", "acars", "xb", "tx", "scope", "counter", "tsearch", "squelch", "decoders", "scan",
-    "watch", "path", "audio", "apply", "sleep",
+    "watch", "path", "audio", "apply", "sleep", "dstar",
 ];
 
 fn name(names: &[&'static str], i: u8) -> &'static str {
@@ -145,7 +146,8 @@ mod tests {
         assert_eq!(names(marks(task::NONE, 3, irq::DSP, radio::SLEEP)), ["-", "-", "dsp", "sleep"]);
         assert_eq!(names(marks(9, 9, 9, 99)), ["?", "?", "?", "?"]);
         assert_eq!(names(0), ["-", "-", "-", "wait"]);
-        assert_eq!(RADIO_STEPS.len(), radio::SLEEP as usize + 1);
+        assert_eq!(names(marks(task::UI, ui::DRAW, irq::RADIO, radio::DSTAR))[3], "dstar");
+        assert_eq!(RADIO_STEPS.len(), radio::DSTAR as usize + 1);
         assert_eq!(UI_STEPS.len(), ui::CLOCK_STEP as usize + 9);
         assert_eq!(names(marks(task::UI, ui::CLOCK_STEP + 1, 0, 0))[1], "clock.crystal");
     }

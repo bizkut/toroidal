@@ -71,6 +71,8 @@ pub const WX_FIRST: u16 = 990;
 /// Writes waiting for the Storage task: 8 (decision 287; 16 took 1 KB more for a 1,000-channel overwrite of 22 s
 /// instead of 34 s).
 const QUEUE: usize = 8;
+/// DSTAR-5: the most a write onto the D-STAR tape carries: a chunk of voice frames (36 bytes).
+pub const TAPE_CHUNK: usize = ferrite_core::dstar::CHUNK * ferrite_core::dstar::FRAME;
 
 /// What [`FlashStore::mount`] found.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -134,6 +136,10 @@ pub enum Job {
     PicErase(u8),
     /// LINK-73: a step of the SSB patch's write over the link, in its own region (the store's own job, no update).
     Ssb(SsbWrite),
+    /// DSTAR-5: the D-STAR tape's sector at this address erased, the writing coming to it.
+    TapeErase(u32),
+    /// DSTAR-5: voice frames (the first `len` bytes) onto the D-STAR tape at `addr`.
+    Tape { addr: u32, len: u8, data: [u8; TAPE_CHUNK] },
 }
 
 /// SSTV-4: received rows waiting to be written (a row comes every 75 ms at the most, Robot 36's pairs).
@@ -238,6 +244,8 @@ pub struct FlashStore<N: Nor, D: Data> {
     /// SSTV-4: received rows for [`Job::PicRow`], and the next to fill.
     pic_rows: RefCell<[[u8; ferrite_core::sstv::ROW_LEN]; PIC_RING]>,
     pic_next: Cell<u8>,
+    /// DSTAR-5: a write or erase of the D-STAR tape failed on the chip and its recorder hasn't been told yet.
+    tape_bad: Cell<bool>,
     head: Cell<u8>,
     queued: Cell<u8>,
     running: Cell<bool>,
@@ -310,6 +318,7 @@ impl<N: Nor, D: Data> FlashStore<N, D> {
             jobs: RefCell::new([None; QUEUE]),
             pic_rows: RefCell::new([[0xFF; ferrite_core::sstv::ROW_LEN]; PIC_RING]),
             pic_next: Cell::new(0),
+            tape_bad: Cell::new(false),
             head: Cell::new(0),
             queued: Cell::new(0),
             running: Cell::new(false),
@@ -769,6 +778,33 @@ impl<N: Nor, D: Data> FlashStore<N, D> {
         (self.f.into_inner(), self.extra)
     }
 
+    /// DSTAR-5: places free in the write queue (the D-STAR tape asks before each chunk, and leaves some).
+    pub fn job_room(&self) -> usize {
+        if self.tape_ok() { QUEUE - self.queued.get() as usize } else { 0 }
+    }
+
+    /// DSTAR-5: the tape can be written: mounted, no raw write made (an update of the chip's data: LINK-61).
+    pub fn tape_ok(&self) -> bool {
+        self.ok() && !self.raw.get()
+    }
+
+    /// DSTAR-5: queues the erase of the tape's sector at `addr`.
+    pub fn tape_erase(&self, addr: u32) -> bool {
+        let inside = ferrite_core::layout::DSTAR_TAPE.contains(&addr) && addr.is_multiple_of(SECTOR);
+        inside && self.tape_ok() && self.submit(Job::TapeErase(addr))
+    }
+
+    /// DSTAR-5: queues `frames` to be written on the tape at `addr` (erased bytes; [`TAPE_CHUNK`] at the most).
+    pub fn tape_write(&self, addr: u32, frames: &[u8]) -> bool {
+        let tape = ferrite_core::layout::DSTAR_TAPE;
+        if frames.len() > TAPE_CHUNK || addr < tape.start || addr + frames.len() as u32 > tape.end || !self.tape_ok() {
+            return false;
+        }
+        let mut data = [0xFF; TAPE_CHUNK];
+        data[..frames.len()].copy_from_slice(frames);
+        self.submit(Job::Tape { addr, len: frames.len() as u8, data })
+    }
+
     /// Raw chip bytes for the SPI parts (decision 335: `ferrite_core::part`'s reader): false when the chip is in use
     /// at that moment or the read fails, never a panic.
     pub fn part_read(&self, addr: u32, buf: &mut [u8]) -> bool {
@@ -999,6 +1035,16 @@ impl<N: Nor, D: Data> FlashStore<N, D> {
                 self.f.program(addr, &row).await.is_ok()
             }
             Job::Ssb(w) => self.ssb_job(w).await.is_ok(),
+            Job::TapeErase(addr) => {
+                let ok = self.f.erase(addr).await.is_ok();
+                self.tape_bad.set(self.tape_bad.get() || !ok);
+                ok
+            }
+            Job::Tape { addr, len, data } => {
+                let ok = self.f.program(addr, &data[..len as usize]).await.is_ok();
+                self.tape_bad.set(self.tape_bad.get() || !ok);
+                ok
+            }
             Job::PicErase(slot) => {
                 let mut ok = slot < ferrite_core::sstv::SLOTS;
                 let a = ferrite_core::sstv::slot_addr(slot);
@@ -2545,6 +2591,9 @@ impl<N: Nor, D: Data> Data for FlashStore<N, D> {
     fn acars(&self) -> Option<&ferrite_app::acars::AcarsLive> {
         self.extra.acars()
     }
+    fn dstar(&self) -> Option<&ferrite_app::dstar::DstarLive> {
+        self.extra.dstar()
+    }
     fn stations(&self) -> u16 {
         self.extra.stations()
     }
@@ -2873,6 +2922,28 @@ fn zone_name(b: &mut Buf<16>, z: ZoneId) {
     b.push(&[b'0' + (n % 10) as u8]);
 }
 
+/// DSTAR-5: the store as the D-STAR tape's recorder uses it.
+impl<N: Nor, D: Data> ferrite_core::dstartape::TapeStore for FlashStore<N, D> {
+    fn room(&self) -> usize {
+        self.job_room()
+    }
+    fn usable(&self) -> bool {
+        self.tape_ok()
+    }
+    fn erase(&self, addr: u32) -> bool {
+        self.tape_erase(addr)
+    }
+    fn write(&self, addr: u32, data: &[u8]) -> bool {
+        self.tape_write(addr, data)
+    }
+    fn idle(&self) -> bool {
+        self.idle()
+    }
+    fn failed(&self) -> bool {
+        self.tape_bad.replace(false)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3023,6 +3094,42 @@ mod tests {
             zone_name(&mut b, z);
             assert_eq!(b.as_bytes(), want);
         }
+    }
+
+    /// DSTAR-5: the D-STAR tape through the store: a recording's chunks as the recorder queues them (three sectors'
+    /// worth, each erased ahead of its first write) read back as the DSP task reads them; a write or an erase
+    /// outside the tape, off a sector's start or too long is refused.
+    #[test]
+    fn dstar_5_tape_through_the_store() {
+        use ferrite_core::dstar::{Heard, CHUNK, FRAME};
+        use ferrite_core::dstartape::{addr, Recorder};
+        use ferrite_core::layout::{AIRLINES, DSTAR_TAPE};
+        let s = Store::mount(SimFlash::new(), NoData);
+        let frame = |n: usize| -> [u8; FRAME] { core::array::from_fn(|i| (n * 31 + i * 7) as u8) };
+        let mut rec = Recorder::new();
+        let total = 1300;
+        for at in (0..total).step_by(CHUNK) {
+            let mut frames = [0; CHUNK * FRAME];
+            for k in 0..CHUNK {
+                frames[k * FRAME..(k + 1) * FRAME].copy_from_slice(&frame(at + k));
+            }
+            rec.heard(&Heard::Voice { n: CHUNK as u8, last: at + CHUNK == total, frames }, 1000);
+            assert_eq!(rec.poll(&s, 1000), None);
+            assert!(rec.ready());
+        }
+        let (from, n) = rec.poll(&s, 2000).expect("due to play");
+        assert_eq!(n as usize, total);
+        for k in 0..total {
+            let mut b = [0; FRAME];
+            assert!(s.part_read(addr(from as u32 + k as u32), &mut b));
+            assert_eq!(b, frame(k), "frame {k}");
+        }
+        let tape_erases: u32 = s.nor().erases[(DSTAR_TAPE.start / SECTOR) as usize..(DSTAR_TAPE.end / SECTOR) as usize].iter().sum();
+        assert!((3..=4).contains(&tape_erases), "{tape_erases} sectors erased for 11.7 KB");
+
+        assert!(!s.tape_write(DSTAR_TAPE.start - 4, &[0; 8]) && !s.tape_write(DSTAR_TAPE.end - 4, &[0; 8]));
+        assert!(!s.tape_write(DSTAR_TAPE.start, &[0; TAPE_CHUNK + 1]));
+        assert!(!s.tape_erase(DSTAR_TAPE.start + 1) && !s.tape_erase(DSTAR_TAPE.end) && !s.tape_erase(AIRLINES.start));
     }
 
     /// Settings that outgrow the save buffer are refused whole rather than written in part.

@@ -434,6 +434,8 @@ dependencies = [
  "uafsk",
  "udsc",
  "udsp",
+ "udstar",
+ "umbe",
  "upocsag",
  "usstv",
 ]
@@ -1364,6 +1366,13 @@ name = "udsp"
 version = "0.1.0"
 
 [[package]]
+name = "udstar"
+version = "0.1.0"
+dependencies = [
+ "ferrite-fuzzkit",
+]
+
+[[package]]
 name = "ufmt"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1397,6 +1406,14 @@ dependencies = [
  "ferrite-fuzzkit",
  "uafsk",
  "udsp",
+]
+
+[[package]]
+name = "umbe"
+version = "0.1.0"
+dependencies = [
+ "ferrite-fuzzkit",
+ "udstar",
 ]
 
 [[package]]

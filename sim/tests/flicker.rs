@@ -257,6 +257,9 @@ const BUDGET: &[(&str, u64)] = &[
     ("B25 SSTV", 130000),
     // the list drawn whole on opening (72,000 px measured Nov 24, 2026); the rows only when a message comes
     ("B26 ACARS", 90000),
+    // the list drawn whole on opening, then the newest station's row each second while its age is under a minute
+    // (the sample's newest is 45 s old): 122,648 px measured Dec 10, 2026
+    ("B27 D-STAR", 135000),
     ("B15 Frequency counter", 142000),
     ("B17 Alert", 2541000),
     ("B18 Crossband repeater", 135000),

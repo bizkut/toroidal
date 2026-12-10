@@ -6,7 +6,8 @@
 
 What counts: the crates the firmware links for its target (cargo metadata, thumbv7em-none-eabihf, normal
 dependencies of `ferrite`), less proc-macro crates and what only they pull in (they run at build time and leave
-nothing in the image), less our own workspace crates; the Rust standard library's core and compiler_builtins; and the fonts drawn into the image (fonts/OFL-*.txt).
+nothing in the image), less our own workspace crates; the Rust standard library's core and compiler_builtins; the
+code ported into our own crates (PORTED); and the fonts drawn into the image (fonts/OFL-*.txt).
 Crates offered under several licences are taken under MIT where it is one of them. Each crate's own licence
 file is quoted (its copyright line matters); a crate that ships none gets the standard text with its authors.
 Standard library only.
@@ -19,6 +20,10 @@ TARGET = "thumbv7em-none-eabihf"
 FONTS = [  # (name, use, licence file): fonts rasterised into the image (tools/fontgen.py, tools/mkassets.py)
     ("JetBrains Mono", "the interface text; Ferrite Mono Tight, the digits, is derived from it", "fonts/OFL-JetBrainsMono.txt"),
     ("Barlow Semi Condensed", "the FERRITE wordmark", "fonts/OFL-BarlowSemiCondensed.txt"),
+]
+PORTED = [  # (name, licence, use, licence file): other people's code ported into a workspace crate the firmware links
+    ("mbelib 1.3", "ISC", "the D-STAR voice decoder (digimodes/umbe) is a port of its AMBE 3600x2400 decoder", "digimodes/umbe/LICENSE-mbelib.txt"),
+    ("DSD 1.7 (dstar.c, dstar_const.h)", "ISC", "the D-STAR voice frame's bit order in digimodes/umbe", "digimodes/umbe/LICENSE-dsd.txt"),
 ]
 MIT_TEXT = """Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
 documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
@@ -86,6 +91,9 @@ def render():
     for p in cs:
         out.append(f"| {p['name']} | {p['version']} | {p['license']} | {chosen(p['license'])} |")
     out.append("| Rust standard library (core, compiler_builtins) | the toolchain's | MIT OR Apache-2.0 | MIT |")
+    out += ["", "## Ported code", ""]
+    for name, lic, use, _ in PORTED:
+        out.append(f"- {name} ({lic}): {use}.")
     out += ["", "## Fonts", ""]
     for name, use, _ in FONTS:
         out.append(f"- {name} (SIL Open Font License 1.1): {use}.")
@@ -94,6 +102,8 @@ def render():
         out += [f"### {p['name']} {p['version']}", "", "```", licence_text(p, chosen(p["license"])), "```", ""]
     out += ["### Rust standard library (core, compiler_builtins)", "", "```",
             "MIT License\n\nCopyright (c) The Rust Project Developers\n\n" + MIT_TEXT, "```", ""]
+    for name, _, _, f in PORTED:
+        out += [f"### {name}", "", "```", open(os.path.join(ROOT, f), encoding="utf-8").read().strip(), "```", ""]
     for name, _, f in FONTS:
         out += [f"### {name}", "", "```", open(os.path.join(ROOT, f), encoding="utf-8").read().strip(), "```", ""]
     return "\n".join(out)

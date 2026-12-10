@@ -23,14 +23,17 @@ pub enum Decoder {
     Sstv(usstv::Decoder),
     /// ACARS (ACARS-11), while the ACARS screen is open and the radio tuned for it.
     Acars(crate::acarsrx::Demod),
+    /// D-STAR (DSTAR-3), while the D-STAR screen is open and the radio tuned for it.
+    Dstar(crate::dstar::Rx),
 }
 
-/// A screen that takes the slot while it's open, the other decoders waiting (SSTV-1, ACARS-11).
+/// A screen that takes the slot while it's open, the other decoders waiting (SSTV-1, ACARS-11, DSTAR-3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Claim {
     None,
     Sstv,
     Acars,
+    Dstar,
 }
 
 /// What a decoder found, handed to the event bus.
@@ -48,6 +51,8 @@ pub enum Found<'a> {
     SstvEnd(bool),
     /// ACARS-11: a frame's bytes after SOH, up to its CRC.
     Acars(&'a [u8]),
+    /// DSTAR-3: a transmission's start, header, message or end.
+    Dstar(crate::dstar::Heard),
 }
 
 /// The SSTV decoder's lines, to the slot's caller.
@@ -79,11 +84,20 @@ impl Decoder {
         Decoder::Sstv(usstv::Decoder::new(RATE_HZ))
     }
 
+    /// DSTAR-5: D-STAR's state while it has the slot (the tape to play).
+    pub fn dstar(&mut self) -> Option<&mut crate::dstar::Rx> {
+        match self {
+            Decoder::Dstar(d) => Some(d),
+            _ => None,
+        }
+    }
+
     /// Which screen has the slot now.
     pub fn claim(&self) -> Claim {
         match self {
             Decoder::Sstv(_) => Claim::Sstv,
             Decoder::Acars(_) => Claim::Acars,
+            Decoder::Dstar(_) => Claim::Dstar,
             _ => Claim::None,
         }
     }
@@ -102,6 +116,7 @@ impl Decoder {
         match (claim, kind) {
             (Claim::Sstv, _) => set_sstv(self),
             (Claim::Acars, _) => set_acars(self),
+            (Claim::Dstar, _) => set_dstar(self),
             (Claim::None, DecoderKind::Off) => {}
             (Claim::None, DecoderKind::Afsk) => set_afsk(self),
             (Claim::None, DecoderKind::Dsc) => set_dsc(self),
@@ -135,6 +150,7 @@ impl Decoder {
             Decoder::Dsc(d) => push_dsc(d, block, &mut found),
             Decoder::Sstv(d) => push_sstv(d, block, &mut found),
             Decoder::Acars(d) => push_acars(d, block, &mut found),
+            Decoder::Dstar(d) => push_dstar(d, block, &mut found),
         }
     }
 }
@@ -147,6 +163,11 @@ fn set_sstv(d: &mut Decoder) {
 #[inline(never)]
 fn set_acars(d: &mut Decoder) {
     *d = Decoder::Acars(crate::acarsrx::Demod::new(RATE_HZ));
+}
+
+#[inline(never)]
+fn set_dstar(d: &mut Decoder) {
+    *d = Decoder::Dstar(crate::dstar::Rx::new(RATE_HZ));
 }
 
 #[inline(never)]
@@ -188,7 +209,15 @@ fn push_acars<F: FnMut(Found)>(d: &mut crate::acarsrx::Demod, block: &[i16], fou
     d.feed(block, |f| found(Found::Acars(f)));
 }
 
+#[inline(never)]
+fn push_dstar<F: FnMut(Found)>(d: &mut crate::dstar::Rx, block: &[i16], found: &mut F) {
+    block.iter().for_each(|&x| d.push(x, |h| found(Found::Dstar(h))));
+}
+
 const _: () = assert!(core::mem::size_of::<Decoder>() <= BUDGET);
+/// DSTAR-5: D-STAR's tape is sized to what the slot already holds: it must not be what sets the slot's size (less
+/// than SSTV's decoder, the largest: the slot's tag needs room beside it).
+const _: () = assert!(core::mem::size_of::<crate::dstar::Rx>() < core::mem::size_of::<usstv::Decoder>());
 
 /// A pager message's characters kept (DEC-4.5): the event log keeps a long page in up to four records of 64.
 pub const PAGE_TEXT: usize = 240;
@@ -334,6 +363,41 @@ mod tests {
             d.push(&[0; 2400], |_| hits += 1);
         }
         assert_eq!(hits, 0);
+    }
+
+    /// DSTAR-3: the slot with D-STAR's claim: a transmission's audio in (square bits, five samples each, in the DSP
+    /// task's blocks), its header, message and end out as the UI task takes them; the voice frames stay behind.
+    #[test]
+    fn dstar_slot() {
+        extern crate std;
+        use crate::dstar::{udstar, Heard};
+        use std::vec::Vec;
+        let header = udstar::Header { flags: [0; 3], rpt2: *b"DIRECT  ", rpt1: *b"DIRECT  ", ur: *b"CQCQCQ  ", my: *b"VA7XYZ  ", suffix: *b"FERR" };
+        let mut bits = Vec::new();
+        udstar::encode::start(&header, |b| bits.push(b));
+        let blocks = udstar::slow::message_blocks(b"Ferrite on RT-950Pro");
+        let (mut data, mut n) = (udstar::encode::DataFrames::new(), 0);
+        for f in 0..12u8 {
+            let d = data.next(|| {
+                n += 1;
+                blocks.get(n - 1).copied().unwrap_or(udstar::slow::NO_DATA)
+            });
+            udstar::encode::frame(&[f; 9], d, |b| bits.push(b));
+        }
+        bits.truncate(bits.len() - 24); // the end pattern where the last frame's data would be
+        udstar::encode::end(|b| bits.push(b));
+        let audio: Vec<i16> = bits.iter().flat_map(|&b| [if b { 3000 } else { -3000 }; 5]).chain([0; 480]).collect();
+        let mut slot = Decoder::Off;
+        slot.set(Claim::Dstar, crate::msg::DecoderKind::Off);
+        assert_eq!(slot.claim(), Claim::Dstar);
+        let mut got = Vec::new();
+        for block in audio.chunks(crate::audio::BLOCK_OUT) {
+            slot.push(block, |f| match f {
+                Found::Dstar(h) => got.push(h),
+                _ => panic!("another decoder's"),
+            });
+        }
+        assert_eq!(got, [Heard::Header { header, wrong: 0, again: false }, Heard::Message(*b"Ferrite on RT-950Pro"), Heard::End(udstar::End::Normal)]);
     }
 
     /// A page of `content` through the codec and back, with the radio's decoder buffer ([`crate::pagerrx::PAGE_BYTES`]).

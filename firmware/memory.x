@@ -112,6 +112,9 @@ SECTIONS
      * stay fast, short UI strings of those sizes with them (about 4 KB in the tx build, Oct 13, 2026). */
     /* ACARS's sample traffic (ACARS-8): the bench terminal's `acars feed` only. */
     *(.rodata.*5acars6sample6FRAMES*);
+    /* The D-STAR vocoder's codebooks and set-up tables (umbe's `tables::per_frame`, about 19 KB): read once per 20
+     * ms frame of voice, or once per harmonic as a frame is set up. Its two per-sample tables stay fast. */
+    *(.rodata.*4umbe6tables9per_frame*);
     /* The UI's match jump tables (the code that reads them is slow anyway). */
     *(.rodata..Lswitch.table.*11ferrite_app*);
     *(.rodata..Lswitch.table.*10ferrite_ui*);
@@ -179,6 +182,9 @@ SECTIONS
     /* The band scope's and home strip's step (SCOPE-4, MODE-5): once a point, at least 2 ms apart, the Radio
      * task's; the BK4829 writes it calls stay fast. */
     *(.text.*5Radio10scope_tick*);
+    /* The terminal's bench requests (TERM-21 on; a bench build's only): one per command typed. The chip and bus
+     * functions they call stay fast. */
+    *(.text.*5Radio5debug*);
     /* The backlight's PWM (DISP-23): set by the UI task only, once a pass. */
     *(.text.*3hal9backlight*);
     . = ALIGN(4);

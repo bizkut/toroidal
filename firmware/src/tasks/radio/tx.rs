@@ -115,6 +115,9 @@ impl Radio {
 
     /// Key up or unkey a slot (3 = HF mode's frequency); `data`: a data key-up at that power level (APRS).
     pub(super) async fn transmit(&mut self, slot: u8, on: bool, data: Option<u8>) {
+        if on {
+            self.dstar_voice_stop().await; // DSTAR-5: DAC1 and the speaker are the key-up's
+        }
         let now = now_ms() as u32;
         let mut st = Steps::default();
         // TONE-21.2: PTT let go during a talk permit unkeyed it as a cut already: the UI's release is done.

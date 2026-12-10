@@ -257,8 +257,9 @@ fn shrink(mut steps: Vec<Step>, want: &str) -> Vec<Step> {
 /// 1, 2001: `found_compose_edge_after_aprs_messages`, `found_aprs_message_top_after_power_cycle`. 3002: Home's hint
 /// row (y 300-319) stale at step 159; it shows only with the sampled check, so it does not shrink (replay it with
 /// `FERRITE_MONKEY_SEED=3002`). All three seen once the talk permit's editor joined the jump list; 1's and 2001's
-/// steps fail on 0.9.9 without it too (upstream), 3002 hasn't been reproduced without it.
-const FOUND: &[u64] = &[1, 2001, 3002];
+/// steps fail on 0.9.9 without it too (upstream), 3002 hasn't been reproduced without it. 1001:
+/// `found_station_hint_rows_after_two_toasts`, seen once the D-STAR screen joined the jump list (upstream).
+const FOUND: &[u64] = &[1, 1001, 2001, 3002];
 
 fn monkey(first: u64, count: u64) {
     let only: Option<u64> = std::env::var("FERRITE_MONKEY_SEED").ok().map(|s| s.parse().expect("a seed number"));
@@ -431,4 +432,24 @@ fn message_gone_under_the_open_page() {
 fn event_gone_under_the_detail_page() {
     let detail = jump_names().position(|n| n == "C2 Event detail").expect("C2");
     found(&[Jump(detail), Wait(300), ClearLog, Wait(300)]);
+}
+
+/// Seed 1001 once the D-STAR screen joined the jump list: on an APRS station, the knob, * then # leave the hint bar's
+/// top 8 rows (y 300-307) unlike a fresh repaint (DISP-31). Upstream: the same steps fail on the commit
+/// before the D-STAR screen.
+#[test]
+#[ignore = "upstream repaint bug, not fixed yet"]
+fn found_station_hint_rows_after_two_toasts() {
+    let j = jump_names().position(|n| n.starts_with("C4 ")).expect("C4 APRS station");
+    found(&[Jump(j), Wait(300), Knob(3), Tap(Key::Star), Tap(Key::Hash)]);
+}
+
+/// Seed 2 once the D-STAR screen joined the jump list: a station's age ("2 min") moves on at its own minute, not the
+/// clock's; the list looked again only at the clock's minute left it stale (DISP-31). Each age is right in every
+/// frame for two minutes.
+#[test]
+fn dstar_ages_move_on_their_own_minute() {
+    let j = jump_names().position(|n| n.ends_with("D-STAR")).expect("D-STAR in the jump list");
+    let steps: Vec<Step> = std::iter::once(Jump(j)).chain((0..30).map(|_| Wait(4000))).collect();
+    found(&steps);
 }

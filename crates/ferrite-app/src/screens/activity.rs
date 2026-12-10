@@ -26,6 +26,8 @@ pub enum Mode {
     Sat,
     /// ACARS (ACARS-11): the VHF chip on the chosen frequency, for the decoder.
     Acars,
+    /// D-STAR (DSTAR-2): the active slot's frequency, for the decoder.
+    Dstar,
 }
 
 /// One remembered hit: what (a frequency, or a tone word), when it was last heard and when that stop began
@@ -141,6 +143,8 @@ pub struct RadioUi {
     pub acars_scan: Option<crate::acars::Scan>,
     /// ACARS-3.2: the frequency picked when it is one of your own, as read from the store (0: not read yet).
     pub acars_own_f: Freq10,
+    /// DSTAR-2: the frequency last sent to the Radio task (0: none).
+    pub dstar_sent: Freq10,
     pub lease_drops: u8,
     /// SAFE-22.1: the relay guard's refusals as last seen ([`LiveAll::relay_held`]).
     pub relay_held: u8,
@@ -189,6 +193,7 @@ impl RadioUi {
             acars_test: 0,
             acars_scan: None,
             acars_own_f: 0,
+            dstar_sent: 0,
             lease_drops: 0,
             relay_held: 0,
             zones: 0,
@@ -301,6 +306,9 @@ impl App {
                 // ACARS-11: receive only; not in Low Power Mode (PWR-24.4: the capture runs throughout)
                 Screen::Acars(_) if self.low_power() => continue,
                 Screen::Acars(_) => Mode::Acars,
+                // DSTAR-2: receive only; not in Low Power Mode, as ACARS
+                Screen::Dstar(_) if self.low_power() => continue,
+                Screen::Dstar(_) => Mode::Dstar,
                 Screen::Crossband(_) if self.radio.xb_on => Mode::Xb,
                 _ => continue,
             });
@@ -404,6 +412,15 @@ impl App {
                 self.radio.lease_at = self.now;
             }
         }
+        // DSTAR-2: the active slot moved to another frequency: retuned (it renews the lease too)
+        if self.radio.mode == Mode::Dstar {
+            let f = self.dstar_freq();
+            if f != 0 && f != self.radio.dstar_sent {
+                self.radio.dstar_sent = f;
+                self.out.push(RadioCmd::DstarRx(f));
+                self.radio.lease_at = self.now;
+            }
+        }
         if fm && !self.radio.fm_on {
             let f = self.fm_freq();
             (self.radio.fm_on, self.radio.fm_sent, self.radio.fm_seek_at) = (true, f, None);
@@ -458,6 +475,13 @@ impl App {
                     self.out.push(RadioCmd::AcarsRx(f));
                 }
             }
+            Mode::Dstar => {
+                let f = self.dstar_freq();
+                self.radio.dstar_sent = f;
+                if f != 0 {
+                    self.out.push(RadioCmd::DstarRx(f));
+                }
+            }
             Mode::Xb => {
                 super::xb::send_start(self);
                 self.radio.xb_log = Some(super::xb::XbLog { on: true, by: self.radio.xb_by, why: 0 }); // XB-20.6
@@ -496,6 +520,10 @@ impl App {
                 self.radio.acars_scan = None; // ACARS-12: a scan ends with the screen
                 self.radio.acars_own_f = 0; // ACARS-3.2: read again next time
                 self.out.push(RadioCmd::AcarsRx(0));
+            }
+            Mode::Dstar => {
+                self.radio.dstar_sent = 0;
+                self.out.push(RadioCmd::DstarRx(0));
             }
             Mode::Xb => {
                 self.out.push(RadioCmd::Crossband(None));

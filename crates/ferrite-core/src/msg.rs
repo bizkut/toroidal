@@ -236,6 +236,10 @@ pub enum RadioCmd {
     /// the other chip asleep; watch, scans and the other decoders paused. Again with another frequency retunes; 0
     /// leaves, and everything resumes.
     AcarsRx(Freq10),
+    /// D-STAR (DSTAR-2): the chip for this frequency receives it in narrow FM with the data set-up for the decoder
+    /// while the D-STAR screen is open, the other chip asleep; watch, scans and the other decoders paused. Again
+    /// with another frequency retunes; 0 leaves, and everything resumes.
+    DstarRx(Freq10),
 }
 
 /// [`RadioCmd::SatRx`]: satellite mode on with nothing tuned (no pass open yet).
@@ -345,6 +349,12 @@ pub enum DspCmd {
     /// ACARS-11: the ACARS screen is open and the Radio task tuned for it: the decoder slot is the ACARS
     /// receiver's, the capture runs (the other decoders wait).
     Acars(bool),
+    /// DSTAR-3: the D-STAR screen is open and the Radio task tuned for it: the decoder slot is the D-STAR
+    /// receiver's, the capture runs (the other decoders wait).
+    Dstar(bool),
+    /// DSTAR-5: the transmission's voice is whole on the tape: play `frames` of it from frame `from`
+    /// ([`crate::dstartape::addr`]). Not taken while a transmission is being received, nor without the slot.
+    DstarPlay { from: u16, frames: u16 },
 }
 
 /// PWR-26.9: how long the AFSK capture runs on after the APRS slot's squelch closes (the frame's last flags).
@@ -901,6 +911,9 @@ pub enum ModeLive {
     /// ACARS (ACARS-11): the frequency the VHF chip listens on (0: none can: no VHF chip, or keyed), its level (dBm)
     /// and squelch.
     Acars { freq: Freq10, rssi: i16, open: bool },
+    /// D-STAR (DSTAR-2): the frequency the radio listens on for the decoder (0: it can't: no chip for it, or keyed),
+    /// its level (dBm) and squelch.
+    Dstar { freq: Freq10, rssi: i16, open: bool },
 }
 
 /// The SI4732's receive settings from the UI (BCR-32, HF-35; decision 292), packed to keep [`RadioCmd`] small.

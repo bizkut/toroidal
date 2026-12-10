@@ -35,6 +35,7 @@ SLOW_CALLS = {
     "Radio>::own_step": "chip owner table: a decoder's claim or release, once a tick (TX-49.2)",
     "Radio>::tx_take": "chip owner table: a key-up takes its chip, once per key-up (TX-49.2)",
     "Radio>::tx_release": "chip owner table: transmit lets go, once per unkey (TX-49.2)",
+    "Radio>::debug": "the terminal's bench requests, one per command typed (TERM-21 on; a bench build's only)",
 }
 # Slow tables that interrupt context reads on purpose: none of them per sample or per tick. Each entry is (regex,
 # (min, max) size or None, reason). The regex is matched against the reading function and the functions inlined at
@@ -44,6 +45,8 @@ SLOW_TABLES = [
     (r"ferrite_core::tonegen::", None, "beep gains and tone sequences: read once per setting or once per tone step"),
     (r">::end_tone(_heard)?\b", None, "the end tone's step list: once per unkey (on air, then heard on the radio, TONE-8.1)"),
     (r"ferrite_core::txplan::", None, "the transmit plan's band tables: once per key-up"),
+    (r"\bumbe::|ferrite_core::dstar::Rx>::|ferrite_core::decoders::set_dstar\b", None,
+     "the D-STAR vocoder's codebooks and starting state (umbe's tables::per_frame): once per 20 ms frame of voice, or as it starts"),
     (r"uafsk::fsk::Fsk<.*>::new\b", None, "the AFSK demodulator's set-up: once when a decoder starts"),
     (r"upocsag::demod::Receiver.*>::(new|batch)\b", None, "POCSAG set-up, and the baud of a batch: once per batch"),
     (r"radio::start_chips", None, "BK4829 start-up registers (bk4829's init): once at power-on"),
@@ -59,8 +62,10 @@ SLOW_TABLES = [
 # "slow call" from the DSP task that came and went with the layout). Oct 27, 2026: stuck::NAMES' bytes "TT", 4, 8
 # (the side PTT bit and its length) read as a .slow_rodata address once the txeq merge grew that part, a false slow
 # table; txtest's pulse-shape taps, a false pointer into .slow_text. Nov 25, 2026: the SSTV test card's glyph rows,
-# a false 2 KB slow table once ACARS's receiver moved the layout.
-NUMBER_TABLES = re.compile(r"^(udsp::trig::(SIN|COS)|ferrite_core::stuck::NAMES|ferrite_core::txtest::(RRC|GAUSS)|ferrite_core::sstv::GLYPHS)\b")
+# a false 2 KB slow table once ACARS's receiver moved the layout. Dec 10, 2026: FX.25's field tables (ufx25::gf::EXP's
+# bytes 1, 2, 4, 8 read as 0x08040201 and its like), a false 168 B slow table once D-STAR's two statics (86 bytes
+# ahead of them) put EXP on a 4-byte boundary.
+NUMBER_TABLES = re.compile(r"^(udsp::trig::(SIN|COS)|ferrite_core::stuck::NAMES|ferrite_core::txtest::(RRC|GAUSS)|ferrite_core::sstv::GLYPHS|ufx25::gf::(EXP|LOG))\b")
 
 # The tasks run by the interrupt executors (main.rs).
 IRQ_TASKS = re.compile(r"TaskStorage.*7ferrite5tasks(5radio|3dsp|5input)11___task_task.*4poll")

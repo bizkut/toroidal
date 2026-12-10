@@ -657,6 +657,7 @@ pub async fn task() {
     let mut decode = super::decode::Decode::new();
     let mut sstv = super::sstv::Sstv::new();
     let mut acars = super::acars::Acars::new();
+    let mut dstar = super::dstar::Dstar::new();
     // MODE-6: the command taken from the App that the Radio task's channel had no room for; it goes first.
     let mut held: Option<RadioCmd> = None;
     // LINK-38: when the screen was last drawn, and whether input since wants it drawn now.
@@ -1037,6 +1038,10 @@ pub async fn task() {
             if house || acars.due(&app, &live) {
                 acars.poll(&app, store, &live);
             }
+            // DSTAR-3: every turn its decoder's state changes, or something heard waits
+            if house || dstar.due(&app, &live) {
+                dstar.poll(&app, store, &live, now_ms());
+            }
         }
         sec!(2); // aprs, decode
         // PWR-26.1: a key just in raises the clock here, before its commands go: its beep, started by the Radio task
@@ -1333,6 +1338,9 @@ pub async fn task() {
         }
         if app.sat_busy() {
             period = period.min(1); // SAT-6: the next slice of the prediction at once
+        }
+        if dstar.busy() {
+            period = period.min(20); // DSTAR-5: a chunk waiting for the store, a recording waiting to be played
         }
         #[cfg(feature = "bench")]
         if bt_q.is_some() {

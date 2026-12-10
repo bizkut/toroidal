@@ -102,7 +102,7 @@ impl Radio {
         let xb = self.xb.is_some();
         #[cfg(not(feature = "tx"))]
         let xb = false;
-        if self.hf.is_some() || self.sat.is_some() || self.acars.is_some() || xb || self.scope.is_some() || self.counter.is_some() || self.tsearch.is_some() {
+        if self.hf.is_some() || self.sat.is_some() || self.acars.is_some() || self.dstar.is_some() || xb || self.scope.is_some() || self.counter.is_some() || self.tsearch.is_some() {
             self.pager_park(); // DEC-23.1: the modem off while another mode has the chips
         }
         if self.hf.is_some() {
@@ -138,6 +138,11 @@ impl Radio {
         if self.acars.is_some() {
             crate::restart::mark_radio(ferrite_core::hangmark::radio::ACARS);
             return self.acars_tick().await;
+        }
+        // DSTAR-2: and D-STAR, with the chip for its frequency while its screen is open.
+        if self.dstar.is_some() {
+            crate::restart::mark_radio(ferrite_core::hangmark::radio::DSTAR);
+            return self.dstar_tick().await;
         }
         // The crossband repeater owns both chips while it runs (XB-13: no watch, scan or Battery Save); local PTT
         // holds it (XB-14), and that transmission runs as any other.
@@ -341,7 +346,7 @@ impl Radio {
         let mut aprs_open = false;
         for n in 0..2u8 {
             let Some((s, _)) = self.tuned[n as usize] else { continue };
-            if self.aprs_slots & 1 << s != 0 {
+            if (s as usize) < SLOTS && self.aprs_slots & 1 << s != 0 {
                 // APRS-56.5: the capture from the chip's first open reading, a tick before the slot opens
                 aprs_open |= if listening == Some(n) { sq[n as usize] || self.aprs_sq[n as usize].arming() } else { self.kept() & 1 << s != 0 && self.chip(n).status().squelch_open };
             }
@@ -451,7 +456,7 @@ impl Radio {
         // catch a packet's carrier within its turn), opens at once; ordinary receive keeps stock's open delay.
         for n in 0..2u8 {
             if let Some((s, _)) = self.tuned[n as usize] {
-                let fast = self.scans.get(s as usize).is_some_and(|sc| sc.listening()) || self.aprs_slots & 1 << s != 0;
+                let fast = self.scans.get(s as usize).is_some_and(|sc| sc.listening()) || (s as usize) < SLOTS && self.aprs_slots & 1 << s != 0;
                 self.open_delay(n, fast);
             }
         }
@@ -465,7 +470,7 @@ impl Radio {
         // APRS-56.5: and the APRS slot's chip from its first open reading, before the slot opens (the capture starts
         // then too): muted until the watch picked it, the decoder lost a packet's first 40-50 ms of flags.
         let aprs_arming = (0..2u8).find(|&n| {
-            listening == Some(n) && self.tuned[n as usize].is_some_and(|(s, _)| self.aprs_slots & 1 << s != 0) && (sq[n as usize] || self.aprs_sq[n as usize].arming())
+            listening == Some(n) && self.tuned[n as usize].is_some_and(|(s, _)| (s as usize) < SLOTS && self.aprs_slots & 1 << s != 0) && (sq[n as usize] || self.aprs_sq[n as usize].arming())
         });
         let home = ferrite_core::audioout::Home {
             tuned: self.tuned.map(|t| t.map(|(s, _)| s)),

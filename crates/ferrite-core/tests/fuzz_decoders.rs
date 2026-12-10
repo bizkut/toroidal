@@ -1,9 +1,9 @@
 //! The other decoders the radio runs on what it hears, fuzzed in the normal tests (ferrite-fuzzkit): POCSAG
 //! (codewords, and audio through the decoder slot), DSC (bits through the framer, symbols through the message
-//! reader, audio), SSTV (audio), SAME headers (the BK4829's FIFO words through the assembler, then the parser) and
-//! the DTMF digit tracker. Seeds come from the decoders' own encoders and, when present, the test data's
-//! recordings (`pocsag/`, `dsc/`, found by `testdata_dir`'s rule). Invariant: no panic, nothing slower than the
-//! limit, results inside their buffers.
+//! reader, audio), SSTV (audio), D-STAR (audio), SAME headers (the BK4829's FIFO words through the assembler, then
+//! the parser) and the DTMF digit tracker. Seeds come from the decoders' own encoders and, when present, the test
+//! data's recordings (`pocsag/`, `dsc/`, found by `testdata_dir`'s rule). Invariant: no panic, nothing slower than
+//! the limit, results inside their buffers.
 
 use ferrite_core::decoders::{Decoder, Found, RATE_HZ};
 use ferrite_core::dtmfrx::{Track, MAX as DTMF_MAX};
@@ -232,6 +232,67 @@ fn fuzz_sstv_audio() {
         })
         .collect();
     Fuzz::new("sstv_audio", 0x557F, 150).slow_ms(5_000).run(|r| mutated(r, &corpus, 160_000), |a| through(Decoder::sstv(), a));
+}
+
+/// A D-STAR transmission as the decoder slot hears it: the header of `my`, `frames` voice frames with a message in
+/// their data frames, the end pattern; square bits, five samples each at the decoders' rate.
+fn dstar_audio(my: &[u8; 8], frames: u8) -> (ferrite_core::dstar::udstar::Header, Vec<i16>) {
+    use ferrite_core::dstar::udstar::{encode, slow, Header};
+    let header = Header { flags: [0x40, 0, 0], rpt2: *b"VE7RAG G", rpt1: *b"VE7RAG B", ur: *b"CQCQCQ  ", my: *my, suffix: *b"FERR" };
+    let mut bits = Vec::new();
+    encode::start(&header, |b| bits.push(b));
+    let blocks = slow::message_blocks(MESSAGE);
+    let (mut data, mut n) = (encode::DataFrames::new(), 0);
+    for f in 0..frames {
+        let d = data.next(|| {
+            n += 1;
+            blocks.get(n - 1).copied().unwrap_or(slow::NO_DATA)
+        });
+        encode::frame(&[f.wrapping_mul(37) ^ 0x5A; 9], d, |b| bits.push(b));
+    }
+    bits.truncate(bits.len() - 24); // the end pattern where the last frame's data would be
+    encode::end(|b| bits.push(b));
+    (header, bits.iter().flat_map(|&b| [if b { 3000 } else { -3000 }; 5]).chain([0; 480]).collect())
+}
+
+const MESSAGE: &[u8; 20] = b"Ferrite on RT-950Pro";
+
+fn dstar_slot() -> Decoder {
+    let mut d = Decoder::Off;
+    d.set(ferrite_core::decoders::Claim::Dstar, ferrite_core::msg::DecoderKind::Off);
+    d
+}
+
+#[test]
+fn fuzz_dstar_audio() {
+    let corpus: Vec<Vec<u8>> = [(b"VA7XYZ  ", 12), (b"VE7ABC P", 30)].map(|(my, n)| samples_to_bytes(&dstar_audio(my, n).1)).into();
+    Fuzz::new("dstar_audio", 0xD57A, 300).slow_ms(5_000).run(|r| mutated(r, &corpus, 120_000), |a| through(dstar_slot(), a));
+}
+
+/// DSTAR-3: after any audio and a second of nothing, the slot's D-STAR receiver gives the next transmission whole:
+/// its header with no bit corrected, its message, its end. A transmission it believed in is given up within that
+/// second (two data syncs missing, 0.84 s), and the threshold lets go of whatever level the audio left.
+#[test]
+fn fuzz_dstar_recovers() {
+    use ferrite_core::dstar::{udstar::End, Heard};
+    let (header, clean) = dstar_audio(b"VA7XYZ  ", 12);
+    let corpus = vec![samples_to_bytes(&clean), samples_to_bytes(&dstar_audio(b"VE7ABC P", 30).1)];
+    Fuzz::new("dstar_recovers", 0xD57B, 300).slow_ms(5_000).run(
+        |r| mutated(r, &corpus, 60_000),
+        |a| {
+            let mut d = dstar_slot();
+            let mut got = Vec::new();
+            let quiet = vec![0; RATE_HZ as usize];
+            for block in bytes_to_samples(a).chunks(96).chain(quiet.chunks(96)).chain(clean.chunks(96)) {
+                d.push(block, |f| {
+                    if let Found::Dstar(h) = f {
+                        got.push(h);
+                    }
+                });
+            }
+            assert!(got.ends_with(&[Heard::Header { header, wrong: 0, again: false }, Heard::Message(*MESSAGE), Heard::End(End::Normal)]), "{:?}", &got[got.len().saturating_sub(4)..]);
+        },
+    );
 }
 
 const SAME: &[u8] = b"ZCZC-WXR-TOR-039173-039051-139069+0030-1591829-KCLE/NWS-";

@@ -237,6 +237,17 @@ pub fn run(scale: u32) {
     s.save("status-hf");
     s.home();
 
+    // D-STAR (DSTAR-1, DSTAR-4): the Tools group ending with it, the list over the sample traffic, and a station's
+    // page (VA7QZX: by a repeater, emergency set)
+    s.menu0(&[3]);
+    s.save("group-3");
+    s.menu0(&[3, 9]);
+    s.run(500);
+    s.save("dstar");
+    s.keys(&[Key::Down, Key::Down, Key::Menu]);
+    s.save("dstar-station");
+    s.home();
+
     // A weather alert as in the Alert mock-up.
     let mut a = AlertInfo::NONE;
     a.event.set(b"Severe thunderstorm warning");

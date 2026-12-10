@@ -556,6 +556,11 @@ pub trait Data {
         None
     }
 
+    /// D-STAR (DSTAR-4): the stations heard, in RAM (None: not kept here).
+    fn dstar(&self) -> Option<&crate::dstar::DstarLive> {
+        None
+    }
+
     /// The event log, newest first.
     fn events(&self) -> u16 {
         0

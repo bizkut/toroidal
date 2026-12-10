@@ -46,6 +46,7 @@ pub mod sample;
 pub mod sat;
 pub mod sstv;
 pub mod acars;
+pub mod dstar;
 pub mod screens;
 pub mod slotctl;
 pub mod settings;
@@ -1600,6 +1601,7 @@ impl App {
         screens::qmenu::expire(self); // HOME-17: 5 s idle, dark, locked or away from home
         self.acars_scan_tick(live, store); // ACARS-12
         self.reconcile_mode(); // MODE-2: however the screen or a setting changed
+        self.dstar_idle(live, store); // DSTAR-4: a transmission the decoder was dropped in isn't received any longer
     }
 
     fn tick_keys(&mut self, now: u32, store: &impl ChannelStore) {

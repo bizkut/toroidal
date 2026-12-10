@@ -18,7 +18,7 @@
 use crate::chan::DSP;
 use crate::hal::{adc, audio, clock};
 use core::cell::RefCell;
-use core::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering::Relaxed};
 use embassy_futures::select::{select, select4, Either, Either4};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex as M;
 use embassy_sync::channel::Channel;
@@ -102,6 +102,25 @@ pub struct AcarsFrame {
 
 /// ACARS-11: frames heard, to the UI task: two deep (476 B; bursts come a few seconds apart at the most).
 pub static ACARS_RX: Channel<M, AcarsFrame, 2> = Channel::new();
+/// DSTAR-3: what the D-STAR decoder heard, to the UI task: four deep (180 B; a transmission gives its header, its
+/// message, the header's copy and its end, 20 ms apart at the closest).
+pub static DSTAR_RX: Channel<M, ferrite_core::dstar::Heard, 4> = Channel::new();
+/// DSTAR-5: DAC1 while a D-STAR transmission's voice plays, for the Radio task: [`VOICE_IDLE`], [`VOICE_HELD`] (the
+/// DSP task has DAC1, at mid-scale: no beep may take it; the speaker as without) or [`VOICE_ON`] (the voice plays:
+/// the chip's audio muted, the speaker on).
+pub static DSTAR_PLAY: AtomicU8 = AtomicU8::new(VOICE_IDLE);
+pub const VOICE_IDLE: u8 = 0;
+pub const VOICE_HELD: u8 = 1;
+pub const VOICE_ON: u8 = 2;
+/// DSTAR-5: the Radio task asks the voice to stop (a key-up, the screen left): seen at the next DAC half. Cleared
+/// as a voice starts too: this task preempts the Radio task, so a request can land just after the voice it was for
+/// has ended.
+pub static DSTAR_STOP: AtomicBool = AtomicBool::new(false);
+/// DAC halves (8 ms each at [`ferrite_core::dstar::PLAY_HZ`]) of mid-scale before the speaker comes on (stock's
+/// order for a beep: the DAC, 30 ms, the amplifier), and between the Radio task being told and the voice (its tick
+/// comes within 50 ms; the amplifier's 30 ms), at the start and again at the end.
+const VOICE_HELD_HALVES: u32 = 4;
+const VOICE_LEAD_HALVES: u32 = 10;
 /// Pages heard, to the UI task (DEC-7): two deep, 144 B.
 pub static PAGES: Channel<M, Page, 2> = Channel::new();
 /// LINK-13.4: blocks made; dropped (the queue below full: the cable's ring had no room for 128 ms); and the times
@@ -368,6 +387,7 @@ fn feed(slot: &mut Decoder, x: &[i16], level: u16, heard: &mut bool, since_cap: 
         Found::Call(_) => {} // DSC: roadmap 6c
         Found::SstvStart(_) | Found::SstvLine(..) | Found::SstvEnd(_) => sstv_found(f),
         Found::Acars(b) => acars_found(b),
+        Found::Dstar(h) => dstar_found(h),
     });
     let at = since_cap.map(|s| s * 1_000 / ferrite_core::decoders::RATE_HZ);
     if let Some(s) = since_cap {
@@ -422,6 +442,29 @@ fn acars_found(b: &[u8]) {
     }
 }
 
+#[inline(never)]
+fn dstar_found(h: ferrite_core::dstar::Heard) {
+    if DSTAR_RX.try_send(h).is_err() {
+        DROPPED.fetch_add(1, Relaxed);
+    }
+    crate::chan::TERM_WAKE.signal(()); // the UI task takes it now, not at its next timed pass
+}
+
+/// DSTAR-5: the receiver's voice frames to the UI task, for the tape, a chunk at a time while its queue has room
+/// for them beside a transmission's news (two of its four places stay free for that); the rest wait in the slot.
+#[inline(never)]
+fn voice_out(d: &mut ferrite_core::dstar::Rx) {
+    let mut sent = false;
+    while DSTAR_RX.free_capacity() > 2 {
+        let Some(h) = d.chunk() else { break };
+        let _ = DSTAR_RX.try_send(h);
+        sent = true;
+    }
+    if sent {
+        crate::chan::TERM_WAKE.signal(());
+    }
+}
+
 /// SSTV-2: the decoder's news to the UI task; a row into the ring first. A full queue drops it (the picture keeps
 /// a gap).
 #[inline(never)]
@@ -455,8 +498,8 @@ pub async fn task() {
     let mut capturing = false;
     // What each side asks for, and what runs (DEC-18).
     let (mut aprs, mut running) = (DecoderKind::Off, DecoderKind::Off);
-    // SSTV-1, ACARS-11: the SSTV or ACARS screen has the slot while it's open
-    let (mut sstv, mut acars) = (false, false);
+    // SSTV-1, ACARS-11, DSTAR-3: the SSTV, ACARS or D-STAR screen has the slot while it's open
+    let (mut sstv, mut acars, mut dstar) = (false, false, false);
     // LINK-13.4: receive audio for the PC, coded from the same samples the decoder gets (the `AUDIO` mode: 0 none, 1
     // µ-law, 2 or 3 the bench's raw stream, LINK-13.9). LINK-13.8: the listening stream's gain is its own, ahead of its
     // coder only (the decoders take the samples as they are).
@@ -475,6 +518,7 @@ pub async fn task() {
     let mut sq_at: Option<embassy_time::Instant> = None;
     let mut heard = false; // APRS-56.4: the demodulator's carrier detect at the last block
     let mut since_cap: Option<u32> = None; // APRS-56.4: decoder samples since the capture began, until data is heard
+    let mut voice: Option<(u16, u16)> = None; // DSTAR-5: a recording to play, as the UI task asked
     loop {
         // TERM-33's signal only in a `tx` bench build: the others never wait on it, nor carry its generators.
         #[cfg(all(feature = "tx", feature = "bench"))]
@@ -482,11 +526,13 @@ pub async fn task() {
         #[cfg(not(all(feature = "tx", feature = "bench")))]
         let test = core::future::pending::<Option<core::convert::Infallible>>();
         match select4(DSP.receive(), audio::ADC_HALF.wait(), select(AFSK_TX.wait(), SSTV_TX.wait()), test).await {
+            Either4::First(DspCmd::DstarPlay { from, frames }) => voice = Some((from, frames)),
             Either4::First(DspCmd::SstvForce(vis)) => slot.sstv_force(vis, sstv_found),
-            Either4::First(cmd @ (DspCmd::Decoder(_) | DspCmd::Audio(_) | DspCmd::Meter(_) | DspCmd::Squelch(_) | DspCmd::Sstv(_) | DspCmd::Acars(_))) => {
+            Either4::First(cmd @ (DspCmd::Decoder(_) | DspCmd::Audio(_) | DspCmd::Meter(_) | DspCmd::Squelch(_) | DspCmd::Sstv(_) | DspCmd::Acars(_) | DspCmd::Dstar(_))) => {
                 match cmd {
                     DspCmd::Sstv(on) => sstv = on,
                     DspCmd::Acars(on) => acars = on,
+                    DspCmd::Dstar(on) => dstar = on,
                     DspCmd::Decoder(k) => aprs = k,
                     DspCmd::Audio(mode) => {
                         if mode != listen {
@@ -517,8 +563,8 @@ pub async fn task() {
                 // SSTV-1: SSTV's decoder in the slot while its screen is open; the others back after
                 // (`running` says Off meanwhile, so the decoder wanted is made again when SSTV lets go)
                 // (`Decoder::set`: never built here, or this poll's frame holds a whole decoder)
-                // ACARS-11: likewise ACARS's (SSTV first: the two screens are never open together)
-                let claim = if sstv { Claim::Sstv } else if acars { Claim::Acars } else { Claim::None };
+                // ACARS-11, DSTAR-3: likewise ACARS's and D-STAR's (no two of the three screens are open together)
+                let claim = if sstv { Claim::Sstv } else if acars { Claim::Acars } else if dstar { Claim::Dstar } else { Claim::None };
                 if claim != slot.claim() {
                     slot.set(claim, DecoderKind::Off);
                     running = DecoderKind::Off;
@@ -696,6 +742,24 @@ pub async fn task() {
                 crate::chan::TERM_WAKE.signal(()); // the UI task's APRS unkeys now, not at its next 20 ms pass
             }
         }
+        // DSTAR-5: the voice frames received go to the UI task for the tape; a recording it asks for is played, the
+        // capture back after (not with a transmission on the air: that one is received). Here, not in the arms
+        // above: what is alive across an await is kept in the task's future (RAM), and an arm's block of samples
+        // would be.
+        match slot.dstar() {
+            Some(d) => {
+                voice_out(d);
+                if let Some((from, frames)) = voice.take().filter(|_| capturing && !d.busy()) {
+                    audio::capture_stop();
+                    play_voice(d, from, frames).await;
+                    clock::for_audio().await;
+                    adc::init();
+                    dec = decim(listen);
+                    audio::capture_start();
+                }
+            }
+            None => voice = None,
+        }
     }
 }
 
@@ -732,6 +796,101 @@ async fn play(f: &Burst) {
         }
     }
     audio::play_stop();
+}
+
+/// DSTAR-5: where the playing has got to on the tape: the next frame to read, how many are left, and the halves in
+/// a row the chip couldn't be read.
+struct Reel {
+    next: u32,
+    left: u32,
+    misses: u16,
+}
+
+/// DSTAR-5: a recording off the tape and out of DAC1 into the speaker amplifier (PC12 low, as a beep:
+/// `audio::play_start_speaker`). DAC1 first at mid-scale with the speaker as it was ([`VOICE_HELD`]), then
+/// [`VOICE_ON`]: the Radio task's next tick mutes the chip's audio and turns the amplifier on (`dstar_tick`), and
+/// the voice starts [`VOICE_LEAD_HALVES`] later; the same in reverse once the last samples have gone out.
+/// [`DSTAR_STOP`] ends it at the next half.
+async fn play_voice(rx: &mut ferrite_core::dstar::Rx, from: u16, frames: u16) {
+    use ferrite_core::dstar::{Heard, PLAY_HZ};
+    rx.play_start();
+    dstar_found(Heard::Play { frames });
+    let mut reel = Reel { next: from as u32, left: frames as u32, misses: 0 };
+    voice_read(rx, &mut reel);
+    for d in &audio::DAC_BUF {
+        d.store(to_dac(0), Relaxed);
+    }
+    clock::for_audio().await; // PWR-26.4
+    audio::DAC_HALF.reset();
+    DSTAR_STOP.store(false, Relaxed);
+    DSTAR_PLAY.store(VOICE_HELD, Relaxed);
+    audio::play_start_speaker(PLAY_HZ);
+    // Halves of mid-scale to go before the voice; after it, two for its last samples to play and the lead back.
+    let (mut lead, mut tail) = (VOICE_HELD_HALVES + VOICE_LEAD_HALVES, 2 + VOICE_LEAD_HALVES);
+    while tail > 0 && !DSTAR_STOP.load(Relaxed) {
+        let half = audio::DAC_HALF.wait().await as usize;
+        if lead > 0 {
+            lead -= 1;
+            if lead == VOICE_LEAD_HALVES {
+                DSTAR_PLAY.store(VOICE_ON, Relaxed);
+            }
+        } else {
+            voice_fill(half, rx); // mid-scale once nothing is left
+            if reel.left == 0 && rx.play_done() {
+                tail -= 1;
+                if tail == VOICE_LEAD_HALVES {
+                    DSTAR_PLAY.store(VOICE_HELD, Relaxed);
+                }
+            }
+        }
+        voice_read(rx, &mut reel);
+    }
+    audio::play_stop();
+    DSTAR_PLAY.store(VOICE_IDLE, Relaxed);
+    DSTAR_STOP.store(false, Relaxed);
+    dstar_found(Heard::Played);
+}
+
+/// One DAC half of the voice, and the next frame decoded if the half after this needs it: done now (a few ms),
+/// so the samples wait when the DAC asks. A frame of its own: the vocoder's work area and the half's samples are
+/// on the stack only here, not in the task's future.
+#[inline(never)]
+fn voice_fill(half: usize, rx: &mut ferrite_core::dstar::Rx) {
+    let mut codes = [0u16; BLOCK_DAC];
+    rx.play_fill(&mut codes);
+    for (d, c) in audio::DAC_BUF[half * BLOCK_DAC..(half + 1) * BLOCK_DAC].iter().zip(codes) {
+        d.store(c, Relaxed);
+    }
+    rx.play_ahead(BLOCK_DAC);
+}
+
+/// DSTAR-5: the tape's next frames read ahead into the slot when it has room for them, between DAC halves (the
+/// SPI flash through the store, `part_read`, as SSTV's pictures to send: a program or erase suspended meanwhile).
+/// A read the chip refuses (in use at that moment) is tried again at the next half; after 2 s of them what is left
+/// of the recording is given up.
+#[inline(never)]
+fn voice_read(rx: &mut ferrite_core::dstar::Rx, reel: &mut Reel) {
+    use ferrite_core::dstar::FRAME;
+    use ferrite_core::dstartape::{addr, FRAMES};
+    /// Frames a read: 252 bytes, half a second of voice.
+    const BATCH: usize = 28;
+    // up to the ring's end: the frames after it are at its start
+    let n = (reel.left.min(FRAMES - reel.next) as usize).min(BATCH);
+    if n == 0 || rx.play_room() < n {
+        return;
+    }
+    let mut buf = [0u8; BATCH * FRAME];
+    if crate::store::part_read(addr(reel.next), &mut buf[..n * FRAME]) {
+        for f in buf[..n * FRAME].as_chunks::<FRAME>().0 {
+            rx.play_feed(f);
+        }
+        (reel.next, reel.left, reel.misses) = ((reel.next + n as u32) % FRAMES, reel.left - n as u32, 0);
+    } else {
+        reel.misses += 1;
+        if reel.misses > 250 {
+            reel.left = 0;
+        }
+    }
 }
 
 /// SSTV-5: a picture to send, read from its slot a few rows ahead (the SPI flash, `part_read`: never inside the

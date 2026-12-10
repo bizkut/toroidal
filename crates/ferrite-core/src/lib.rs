@@ -21,6 +21,8 @@ pub mod battery;
 pub mod flashstats;
 pub mod chipid;
 pub mod chipown;
+pub mod dstar;
+pub mod dstartape;
 pub mod clocktree;
 pub mod cmdq;
 pub mod screenpwm;

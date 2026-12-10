@@ -323,6 +323,7 @@ impl Radio {
             }
             RadioCmd::SatRx(f) => self.sat_rx(f).await,
             RadioCmd::AcarsRx(f) => self.acars_rx(f).await,
+            RadioCmd::DstarRx(f) => self.dstar_rx(f).await,
             RadioCmd::SatUp(f) => self.sat_up(f).await,
             RadioCmd::SatTone { tone, hd, power } => self.sat_tone(tone, hd, power),
             #[cfg(feature = "tx")]

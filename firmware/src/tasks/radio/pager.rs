@@ -40,7 +40,7 @@ impl Radio {
         let baud = self.pager.baud;
         // C, held as the APRS slot is (AprsSlot: Pager mode holds C the same way, DEC-20)
         let (tuned, c) = (self.tuned, self.aprs_slots);
-        let chip = if baud != 0 { (0..2u8).find(|&n| tuned[n as usize].is_some_and(|(s, f)| c & 1 << s != 0 && f != 0)) } else { None };
+        let chip = if baud != 0 { (0..2u8).find(|&n| tuned[n as usize].is_some_and(|(s, f)| (s as usize) < SLOTS && c & 1 << s != 0 && f != 0)) } else { None };
         let at = chip.and_then(|n| tuned[n as usize]);
         if chip != self.pager.chip || at != self.pager.at || baud != self.pager.rx.baud() && chip.is_some() {
             // the frame in progress ends; at a new speed the modem is set up again (a new chip or frequency is

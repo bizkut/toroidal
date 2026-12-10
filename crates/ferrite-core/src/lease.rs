@@ -24,9 +24,11 @@ pub enum Held {
     Sat,
     /// ACARS (ACARS-11).
     Acars,
+    /// D-STAR (DSTAR-2).
+    Dstar,
 }
 
-const HELD: [Held; 8] = [Held::Scope, Held::Counter, Held::Broadcast, Held::Hf, Held::Crossband, Held::ToneSearch, Held::Sat, Held::Acars];
+const HELD: [Held; 9] = [Held::Scope, Held::Counter, Held::Broadcast, Held::Hf, Held::Crossband, Held::ToneSearch, Held::Sat, Held::Acars, Held::Dstar];
 
 impl Held {
     /// The command that stops it, as the UI would send it.
@@ -40,15 +42,16 @@ impl Held {
             Held::ToneSearch => RadioCmd::ToneSearch { slot: 0, on: false },
             Held::Sat => RadioCmd::SatRx(0),
             Held::Acars => RadioCmd::AcarsRx(0),
+            Held::Dstar => RadioCmd::DstarRx(0),
         }
     }
 }
 
 /// The modes held, a bit per [`Held`]: home's strip can sweep beside a broadcast another slot plays (MODE-5,
-/// decision 115), so two can be held at once; one renewal covers both.
+/// decision 115), so two can be held at once; one renewal covers both. Sixteen bits: D-STAR is the ninth mode.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Lease {
-    held: u8,
+    held: u16,
     at: u32,
 }
 
@@ -59,12 +62,12 @@ impl Lease {
 
     /// A mode started (or was retuned): held, renewed now.
     pub fn start(&mut self, h: Held, now: u32) {
-        (self.held, self.at) = (self.held | 1 << h as u8, now);
+        (self.held, self.at) = (self.held | 1 << h as u16, now);
     }
 
     /// The mode stopped (its stop command, or the Radio task's own stop).
     pub fn stop(&mut self, h: Held) {
-        self.held &= !(1 << h as u8);
+        self.held &= !(1 << h as u16);
     }
 
     /// The UI still wants it.
@@ -92,6 +95,8 @@ impl Lease {
             RadioCmd::SatRx(_) => self.start(Held::Sat, now),
             RadioCmd::AcarsRx(0) => self.stop(Held::Acars),
             RadioCmd::AcarsRx(_) => self.start(Held::Acars, now),
+            RadioCmd::DstarRx(0) => self.stop(Held::Dstar),
+            RadioCmd::DstarRx(_) => self.start(Held::Dstar, now),
             // The input task's, not the UI's: no sign the UI is running.
             RadioCmd::Accessory(_) => {}
             _ => self.renew(now),
@@ -100,7 +105,7 @@ impl Lease {
 
     /// The first mode held, if any.
     pub fn held(&self) -> Option<Held> {
-        HELD.into_iter().find(|&h| self.held & 1 << h as u8 != 0)
+        HELD.into_iter().find(|&h| self.held & 1 << h as u16 != 0)
     }
 
     /// A mode to stop now, if the lease ran out; it is no longer held afterwards (a second held mode comes on the

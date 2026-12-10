@@ -452,3 +452,34 @@ fn acars_matches_its_goldens() {
     failures.extend(check("acars-squitter", &r.sim.screen_rgb()));
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// DSTAR-4: a station's page over the sample traffic: VA7QZX by a repeater with its emergency flag, every field in
+/// words.
+#[test]
+fn dstar_station_matches_its_golden() {
+    use ferrite_core::keys::Key;
+    let at = jump_names().position(|n| n.ends_with("D-STAR")).expect("D-STAR in the jump list");
+    let mut r = Radio::new();
+    r.sim.jump(at);
+    r.wait(200);
+    r.press(Key::Down);
+    r.press(Key::Down);
+    r.press(Key::Menu);
+    r.wait(1000);
+    let failures: Vec<String> = check("dstar-station", &r.sim.screen_rgb()).into_iter().collect();
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// DSTAR-5: the list while the last transmission's voice plays (7.3 s of it here): the state line says so.
+#[test]
+fn dstar_playing_matches_its_golden() {
+    let at = jump_names().position(|n| n.ends_with("D-STAR")).expect("D-STAR in the jump list");
+    let mut r = Radio::new();
+    r.sim.jump(at);
+    r.wait(500);
+    let frames = 365;
+    r.sim.app().dstar_heard(r.sim.store(), &ferrite_core::dstar::Heard::Play { frames });
+    r.wait(500);
+    let failures: Vec<String> = check("dstar-playing", &r.sim.screen_rgb()).into_iter().collect();
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

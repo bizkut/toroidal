@@ -6,6 +6,9 @@ impl Radio {
     /// The terminal's debug requests (TERM-21 to TERM-24): registers read and written as asked, but never a
     /// transmit or PA bit, nor the chip's GPIO outputs (`bk_write_refused`, checked here as well as in the
     /// terminal). Memory requests are the UI task's.
+    /// A function of its own in the slow flash (`memory.x`): inlined into the task's loop it took 8 KB of the fast
+    /// part in a bench build, for requests that come one per command typed.
+    #[inline(never)]
     pub(super) fn debug(&mut self, d: DebugReq) -> DebugAns {
         match d {
             DebugReq::BkRead { chip, .. } | DebugReq::BkWrite { chip, .. } if chip > 1 || self.chips & 1 << chip == 0 => {

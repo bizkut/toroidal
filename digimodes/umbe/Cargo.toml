@@ -1,0 +1,19 @@
+[package]
+name = "umbe"
+version = "0.1.0"
+edition = "2021"
+license.workspace = true
+readme = "README.md"
+repository.workspace = true
+description = "Multi-band excitation vocoder decoder for microcontrollers: D-STAR's voice frames (3600 bit/s with their error correction) to speech; single-precision floats, no_std, no alloc"
+keywords = ["vocoder", "mbe", "d-star", "ham-radio", "no-std"]
+categories = ["embedded", "no-std"]
+
+[dependencies]
+
+[dev-dependencies]
+ferrite-fuzzkit.workspace = true # testdata_file: where the test data is
+udstar.workspace = true          # the recording's voice frames, for the tests
+
+[lints]
+workspace = true

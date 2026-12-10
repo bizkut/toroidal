@@ -1,0 +1,18 @@
+[package]
+name = "udstar"
+version = "0.1.0"
+edition = "2021"
+license.workspace = true
+readme = "README.md"
+repository.workspace = true
+description = "D-STAR digital voice receiver for microcontrollers: GMSK slicer, radio header (callsigns), slow data, voice frames out; integer only, no_std, no alloc"
+keywords = ["d-star", "dstar", "gmsk", "ham-radio", "no-std"]
+categories = ["embedded", "no-std"]
+
+[dependencies]
+
+[dev-dependencies]
+ferrite-fuzzkit.workspace = true # testdata_file: where the test data is
+
+[lints]
+workspace = true

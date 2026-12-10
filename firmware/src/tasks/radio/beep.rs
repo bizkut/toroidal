@@ -5,8 +5,9 @@ use super::*;
 impl Radio {
     /// DAC1 isn't free for a beep while keyed (an SSTV picture plays from it then: SSTV-5.6, a refusal beep during
     /// one stopped the playback's timer and DMA; the refused PTT no longer beeps at all).
+    /// Nor while a D-STAR transmission's voice plays from it (DSTAR-5).
     pub(super) fn dac_taken(&self) -> bool {
-        self.path.keyed().is_some()
+        self.path.keyed().is_some() || crate::tasks::dsp::DSTAR_PLAY.load(core::sync::atomic::Ordering::Relaxed) != crate::tasks::dsp::VOICE_IDLE
     }
 
     /// SND-11: a local beep from the MCU's DAC1 into the speaker amp, as stock's key beeps. The chips keep

@@ -7,11 +7,12 @@
 //!
 //! It holds the parts of layout 3 Ferrite uses (decision 333): the low part, from the layout header to the end of
 //! the packet mailbox, the high part, the event log and the scratch ring, and the SPI parts' slots in the boot
-//! screens region (decision 335: the logo and the terminal's templates), and the airline table (ACARS-6). The rest of the 4 MB reads erased and
+//! screens region (decision 335: the logo and the terminal's templates), and the airline table (ACARS-6). SSTV's
+//! pictures and D-STAR's tape are made the first time they are written. The rest of the 4 MB reads erased and
 //! refuses writes (a link's raw write there fails in the simulator).
 
 use crate::{Nor, NorError, Result, SECTOR};
-use ferrite_core::layout::{AIRLINES, EVENT_LOG, MAILBOX, SCRATCH_RING, SCREENS, SSTV, WRITABLE};
+use ferrite_core::layout::{AIRLINES, DSTAR_TAPE, EVENT_LOG, MAILBOX, SCRATCH_RING, SCREENS, SSTV, WRITABLE};
 
 /// The low part: the chip from 0 to the end of the packet mailbox.
 pub const LOW: usize = MAILBOX.end as usize;
@@ -48,6 +49,8 @@ pub struct SimFlash {
     /// SSTV-4: the picture slots, made the first time one is written (empty, they read erased): a megabyte the
     /// power-cut sweeps' copies don't carry.
     pics: Vec<u8>,
+    /// DSTAR-5: D-STAR's voice tape, likewise made the first time it is written.
+    tape: Vec<u8>,
 }
 
 impl SimFlash {
@@ -69,7 +72,7 @@ impl SimFlash {
 
     /// A blank chip, as after installing (only calibration, which this never touches, would be left).
     pub fn new() -> Self {
-        SimFlash { mem: vec![0xFF; SIZE], ops: 0, cut_at: None, dead: false, dirty: false, erases: vec![0; CHIP / SECTOR as usize], reads: 0, read_bytes: 0, rng: 0x9E37_79B9_7F4A_7C15, pics: Vec::new() }
+        SimFlash { mem: vec![0xFF; SIZE], ops: 0, cut_at: None, dead: false, dirty: false, erases: vec![0; CHIP / SECTOR as usize], reads: 0, read_bytes: 0, rng: 0x9E37_79B9_7F4A_7C15, pics: Vec::new(), tape: Vec::new() }
     }
 
     /// A chip holding `bytes` at chip address `at` (what the simulated chip holds of it), blank elsewhere.
@@ -123,13 +126,6 @@ impl SimFlash {
         );
     }
 
-    fn pics(&mut self) -> &mut Vec<u8> {
-        if self.pics.is_empty() {
-            self.pics = vec![0xFF; SSTV.len()];
-        }
-        &mut self.pics
-    }
-
     /// One operation; false when the power goes on it.
     fn tick(&mut self) -> bool {
         self.ops += 1;
@@ -147,6 +143,27 @@ impl Default for SimFlash {
     }
 }
 
+impl SimFlash {
+    /// The areas made the first time they are written (they read erased until then; with `make`, made now): SSTV's
+    /// picture slots and D-STAR's tape. The one holding `addr`, and where in it.
+    fn late(&mut self, addr: u32, make: bool) -> Option<(&mut Vec<u8>, usize)> {
+        let (area, region) = if SSTV.contains(&addr) {
+            (&mut self.pics, SSTV)
+        } else if DSTAR_TAPE.contains(&addr) {
+            (&mut self.tape, DSTAR_TAPE)
+        } else {
+            return None;
+        };
+        if area.is_empty() {
+            if !make {
+                return None;
+            }
+            area.resize(region.len(), 0xFF);
+        }
+        Some((area, (addr - region.start) as usize))
+    }
+}
+
 impl Nor for SimFlash {
     fn read(&mut self, addr: u32, buf: &mut [u8]) -> Result {
         if self.dead {
@@ -154,11 +171,10 @@ impl Nor for SimFlash {
         }
         match Self::place(addr) {
             Some(a) => buf.copy_from_slice(&self.mem[a..a + buf.len()]),
-            None if SSTV.contains(&addr) && !self.pics.is_empty() => {
-                let a = (addr - SSTV.start) as usize;
-                buf.copy_from_slice(&self.pics[a..a + buf.len()]);
-            }
-            None => buf.fill(0xFF),
+            None => match self.late(addr, false) {
+                Some((area, a)) => buf.copy_from_slice(&area[a..a + buf.len()]),
+                None => buf.fill(0xFF),
+            },
         }
         self.reads += 1;
         self.read_bytes += buf.len() as u64;
@@ -172,13 +188,9 @@ impl Nor for SimFlash {
         assert!(addr / crate::PAGE == (addr + data.len() as u32 - 1) / crate::PAGE, "program at {addr:#x} crosses a page");
         Self::writable(addr, data.len() as u32);
         if Self::place(addr).is_none() {
-            if !SSTV.contains(&addr) {
-                return Err(NorError);
-            }
-            let a = (addr - SSTV.start) as usize;
-            let p = self.pics();
+            let Some((area, a)) = self.late(addr, true) else { return Err(NorError) };
             for (i, &d) in data.iter().enumerate() {
-                p[a + i] &= d;
+                area[a + i] &= d;
             }
             return Ok(());
         }
@@ -205,12 +217,9 @@ impl Nor for SimFlash {
         assert_eq!(addr % SECTOR, 0, "erase at {addr:#x}: not a sector");
         Self::writable(addr, SECTOR);
         if Self::place(addr).is_none() {
-            if !SSTV.contains(&addr) {
-                return Err(NorError);
-            }
+            let Some((area, a)) = self.late(addr, true) else { return Err(NorError) };
+            area[a..a + SECTOR as usize].fill(0xFF);
             self.erases[(addr / SECTOR) as usize] += 1;
-            let a = (addr - SSTV.start) as usize;
-            self.pics()[a..a + SECTOR as usize].fill(0xFF);
             return Ok(());
         }
         self.dirty = true;
@@ -258,7 +267,8 @@ mod tests {
         assert!(SimFlash::from_image(&[0; 300]).mem.iter().all(|&b| b == 0xFF), "an image from another layout");
         let mut b = [0u8; 2];
         assert!(f.read(0x10_0000, &mut b).is_ok() && b == [0xFF; 2]);
-        assert!(f.start_erase(0x0D_0000).is_err() && f.start_program(0x0D_0000, &[0]).is_err());
+        let free = ferrite_core::layout::LANGUAGES.start;
+        assert!(f.start_erase(free).is_err() && f.start_program(free, &[0]).is_err());
     }
 
     /// The power off: every call fails, nothing changes, until it is back on.
