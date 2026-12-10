@@ -25,6 +25,11 @@ mod restart {
     }
     /// The stop's power-switch exit (SAFE-8.1) clears the firmware's count; the restorer keeps none.
     pub fn settled() {}
+    /// The clock switch's hang marks (SAFE-8.5, `hal::clock`): the restorer keeps none, so these do nothing.
+    pub fn step_mark() -> u8 {
+        0
+    }
+    pub fn mark(_byte: usize, _v: u8) {}
 }
 #[allow(dead_code)]
 #[path = "../../firmware/src/bus.rs"]

@@ -83,15 +83,15 @@ def flasher_needs_a_good_backup(t):
 
 @test("INST-3", pages=())
 def flasher_refuses_oversize_images(t):
-    """An image over 1,012 KB (it would run past the chip's end at 0x08100000, the bootloader's own limit; decision
-    338) is refused by btf.py's check and by flash.py; 1,012 KB exactly is taken."""
+    """A Ferrite image over 948 KB (past 0x080F0000: a 960 KB one boot-looped, ferrite#523; the bootloader's own
+    limit is 1,012 KB, decision 338) is refused by btf.py's checks and by flash.py; 948 KB exactly is taken."""
     import btf
-    ok = btf.check_image(ferrite_image(1012 * 1024))
-    t.check(ok == [], "1,012 KB: fine", ok)
-    errs = btf.check_image(ferrite_image(1012 * 1024 + 1024))
-    t.check(errs, "1,013 KB: refused by the check", errs)
+    ok = btf.check_image(ferrite_image(948 * 1024)) + btf.ferrite_size_errors(ferrite_image(948 * 1024))
+    t.check(ok == [], "948 KB: fine", ok)
+    errs = btf.ferrite_size_errors(ferrite_image(948 * 1024 + 1024))
+    t.check(errs, "949 KB: refused by the check", errs)
     with tempfile.TemporaryDirectory() as d:
-        img = tmpfile(d, "big.bin", ferrite_image(1013 * 1024))
+        img = tmpfile(d, "big.bin", ferrite_image(949 * 1024))
         rc, out = flash("--dry-run", "-", img)
         t.check(rc != 0 and "refusing" in out, "flash.py refuses it", out)
 
