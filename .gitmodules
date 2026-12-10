@@ -1,0 +1,3 @@
+[submodule "tools/emulator"]
+	path = tools/emulator
+	url = https://github.com/bizkut/rt950pro-renode.git
