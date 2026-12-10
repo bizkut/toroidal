@@ -95,7 +95,7 @@ def cmd_add(a):
     new = not os.path.exists(path)
     with open(path, "a") as f:
         if new:
-            f.write(f'# Ferrite radios (radios.example.toml in the ferrite repo shows every key)\ndefault = "{a.name}"\n')
+            f.write(f'# Toroidal radios (radios.example.toml in the repo shows every key)\ndefault = "{a.name}"\n')
         f.write("\n".join(lines) + "\n")
     print(f"{a.name}: {info['callsign'] or 'no callsign'}, firmware {info['version']} ({info['build']}) -> {path}")
     print(f"  check its backup path ({entry['backup']}): flashing refuses without that radio's whole-chip backup")

@@ -1,4 +1,4 @@
-# Ferrite's everyday commands: `just --list`. First time: `just setup`.
+# Toroidal's everyday commands: `just --list`. First time: `just setup`.
 # The recipes call the scripts in tools/ and cargo; CI calls those scripts directly.
 
 set dotenv-load

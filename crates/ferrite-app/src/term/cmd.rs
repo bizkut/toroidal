@@ -2863,7 +2863,7 @@ static HELP_BENCH: [Txt; 35] = [
     txt!("  crash fault|hang       bench test: the radio restarts and says so (SAFE-8.1)"),
     txt!("  bk settle 2 1          bench test: BK4829 wake and sleep waits, ms (0 stock's)"),
     txt!("  gps query [0|1|2|4|6]  ask the GPS module (CAS06: 0 firmware, 1 hardware, 6 chip)"),
-    txt!("  gps nmea off   on      bench test: CAS03, all NMEA off (RAM only); on: Ferrite's set"),
+    txt!("  gps nmea off   on      bench test: CAS03, all NMEA off (RAM only); on: Toroidal's set"),
     txt!("  gps standby 60         bench test: CAS12, the module asleep 60 s (cable log)"),
     txt!("  gps standby 60 quiet   bench test: NMEA off, CAS12; NMEA on after the wake or 63 s"),
     txt!("  mic                    bench test: 32 ms of the mic tap (PA0) at 8 kHz, summed up"),

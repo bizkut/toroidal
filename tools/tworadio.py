@@ -1171,12 +1171,12 @@ def summary_of(a, run, results, left, started, sim):
 def page_html(summary, duty_lines):
     css = uitest.bench_css()
     e = html.escape
-    head = (f"<h1>Ferrite two-radio tests</h1><p class=sub>{e(summary['label'])} · {e(summary['started'])} · "
+    head = (f"<h1>Toroidal two-radio tests</h1><p class=sub>{e(summary['label'])} · {e(summary['started'])} · "
             f"TX {e(summary['roles']['tx']['port'])} → RX {e(summary['roles']['rx']['port'])}</p>"
             + "".join(f"<p class=sub>{e(x)}</p>" for x in duty_lines))
     body = uitest.ui_section(summary).replace("<h2>UI tests", "<h2>Two-radio tests", 1)
     return (f"<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content='width=device-width,"
-            f"initial-scale=1'><title>Ferrite two-radio tests</title><style>{css}</style></head><body><main>{head}"
+            f"initial-scale=1'><title>Toroidal two-radio tests</title><style>{css}</style></head><body><main>{head}"
             f"{body}</main></body></html>")
 
 
@@ -1359,8 +1359,8 @@ def main(argv=None):
         radios["tx"] = LinkRadio(tx_spec, pins[0])
         radios["rx"] = LinkRadio(rx_spec, pins[1])
         if a.verbose:
-            say(f"TX {tx_spec}: Ferrite {radios['tx'].version}, {radios['tx'].build}{' bench' if radios['tx'].bench else ''}")
-            say(f"RX {rx_spec}: Ferrite {radios['rx'].version}, {radios['rx'].build}{' bench' if radios['rx'].bench else ''}")
+            say(f"TX {tx_spec}: Toroidal {radios['tx'].version}, {radios['tx'].build}{' bench' if radios['tx'].bench else ''}")
+            say(f"RX {rx_spec}: Toroidal {radios['rx'].version}, {radios['rx'].build}{' bench' if radios['rx'].bench else ''}")
         run = Run(a, radios, bench.Clock(), threaded=True)
         if a.sdr:
             if not shutil.which("rtl_sdr"):

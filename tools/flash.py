@@ -19,7 +19,7 @@ update area, the layout header or the migration mark, nor outside the layout 3 r
 manifest says). Then the MCU is flashed as below; once Ferrite is running, its SPI parts are written over the link's
 raw write (LINK-60, the cable only), each read back by CRC, and the layout stamped (LINK-62): the radio restarts.
 
-Ferrite images (they contain "Ferrite terminal") are refused without --backup: the whole SPI flash read with
+Toroidal and Ferrite images (they contain the mark "Ferrite terminal", kept from Ferrite) are refused without --backup: the whole SPI flash read with
 the hwtest image (tools/flashdump.py, in ../fw). The backup must look like this radio's chip (2, 4 or 8 MB,
 calibration present at 0xF000), and it must not hold a pending phone/Bluetooth update (magic 0xA55A at
 0x300000): the bootloader would flash that over Ferrite at the next power-on (roadmap 1b). Ferrite never
@@ -199,7 +199,7 @@ def check_backup(path):
     hdr = b[UPDATE_AREA:UPDATE_AREA + 2]
     if hdr in (b"\x5a\xa5", b"\xa5\x5a"):
         errs.append("the backup holds a pending update (0xA55A at 0x300000): the bootloader would flash it over "
-                    "Ferrite at the next power-on. Restore stock, let it finish or clear that update the stock "
+                    "Toroidal at the next power-on. Restore stock, let it finish or clear that update the stock "
                     "way, take a new backup, then install")
     desc = (f"backup {path}: {len(b) >> 20} MB, sha256 {hashlib.sha256(b).hexdigest()[:16]}, "
             f"calibration crc32 {zlib.crc32(cal):08X}")
@@ -261,9 +261,9 @@ def main():
     ap.add_argument("--dry-run", action="store_true", help="check the file and stop")
     ap.add_argument("--progress", action="store_true", help="show a progress line per block (off: quiet until done)")
     ap.add_argument("--backup", metavar="FLASH.BIN",
-                    help="the whole-SPI-flash backup taken with the hwtest image (required for Ferrite images)")
+                    help="the whole-SPI-flash backup taken with the hwtest image (required for Toroidal and Ferrite images)")
     ap.add_argument("--ssb-from", metavar="STOCK.BTF",
-                    help="bundle the SI4732 SSB patch from your own stock firmware file (Ferrite images only)")
+                    help="bundle the SI4732 SSB patch from your own stock firmware file (Toroidal and Ferrite images only)")
     ap.add_argument("--marker", metavar="MARKER.BIN",
                     help="the 16 bytes at 0x080F0000 recorded at backup time (default: marker.bin beside --backup)")
     ap.add_argument("--icons", metavar="ICONS.BIN",
@@ -319,10 +319,10 @@ def main():
             if desc:
                 print(desc)
         elif not a.dry_run:
-            errs.append("a Ferrite image needs --backup: first read the whole SPI flash with the hwtest image "
+            errs.append("a Toroidal or Ferrite image needs --backup: first read the whole SPI flash with the hwtest image "
                         "(fw/tools/flashdump.py PORT flash.bin), keep it safe, and pass it here")
         else:
-            print("note: flashing this Ferrite image will need --backup FLASH.BIN")
+            print("note: flashing this Toroidal or Ferrite image will need --backup FLASH.BIN")
     if errs:
         sys.exit("refusing to flash:\n  " + "\n  ".join(errs))
     mpath = marker_path(a)
@@ -354,7 +354,7 @@ def main():
         img, at = ssbpatch.bundle(img, patch)
         if len(img) > btf.APP_MAX:
             sys.exit("image plus SSB patch does not fit in MCU flash")
-        print(f"SSB patch from {a.ssb_from}: {len(patch)} bytes, {'known' if known else 'UNKNOWN (Ferrite will ask)'}, "
+        print(f"SSB patch from {a.ssb_from}: {len(patch)} bytes, {'known' if known else 'UNKNOWN (the radio will ask)'}, "
               f"bundled at 0x{btf.APP_BASE + at:08X}")
         is_btf = False                         # repack below
     if FERRITE_MARK in img and len(img) > btf.MARKER_OFF:
@@ -401,7 +401,7 @@ def write_spi(a, parts):
     """UPD-21: the .ffw's SPI parts, once Ferrite answers on the cable: written, read back, the layout stamped."""
     import ffw
     import ferrite_link
-    print("waiting for Ferrite to start, then writing its SPI parts over the cable...")
+    print("waiting for the firmware to start, then writing its SPI parts over the cable...")
     end = time.monotonic() + 45
     while True:
         try:
@@ -410,11 +410,11 @@ def write_spi(a, parts):
         except ferrite_link.RadioError as e:
             sys.exit(f"the radio refused the link ({e}): with a PIN lock, pass --pin")
         except ferrite_link.ProtocolError as e:
-            sys.exit(f"Ferrite answered with link protocol {e.got}, these tools speak {ferrite_link.PROTOCOL} (decision 385):"
+            sys.exit(f"the radio answered with link protocol {e.got}, these tools speak {ferrite_link.PROTOCOL} (decision 385):"
                      " write the parts with that release's own tools/flash.py --parts-only")
         except (TimeoutError, OSError, SystemExit):
             if time.monotonic() > end:
-                sys.exit("no answer from Ferrite on the cable: once it runs, write the parts with --parts-only")
+                sys.exit("no answer from the radio on the cable: once it runs, write the parts with --parts-only")
             time.sleep(2)
     try:
         ffw.write_parts(lambda ty, p: r.link.ask(ty, p), r.hello, parts)

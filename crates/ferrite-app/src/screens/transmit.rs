@@ -774,7 +774,7 @@ impl View for TxRefused {
                         b"Turn the radio off and on. The check:".as_slice(),
                     ),
                     (_, CalState::CrcMismatch) => (
-                        Buf::from(b"Transmit is locked: the calibration changed since Ferrite first read it.".as_slice()),
+                        Buf::from(b"Transmit is locked: the calibration changed since Toroidal first read it.".as_slice()),
                         b"OK on About uses it as it is, if it checks out:".as_slice(),
                     ),
                     _ => (Buf::from(b"Transmit is locked: a calibration or hardware check failed.".as_slice()), b"Which check failed:".as_slice()),
@@ -786,7 +786,7 @@ impl View for TxRefused {
                 more = b"OK sets it, on its own page:";
             }
             Refusal::RxOnlyBuild => {
-                a.set(b"This build of Ferrite has no transmit code.");
+                a.set(b"This build of Toroidal has no transmit code.");
                 more = b"Flash a transmit build. The version:";
             }
             Refusal::ReceiveOnlyHere => {

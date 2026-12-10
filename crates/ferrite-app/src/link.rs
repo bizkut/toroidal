@@ -771,7 +771,7 @@ impl Session {
                 }
                 let want = ferrite_core::ssb::Patch { len, sha: sha.try_into().unwrap() };
                 if want.sha != ferrite_core::ssb::KNOWN_SHA256 {
-                    o.put(b"ssb: not the stock patch Ferrite knows");
+                    o.put(b"ssb: not the stock patch Toroidal knows");
                     return Status::Invalid;
                 }
                 if d.layout_found() != 0 {

@@ -876,7 +876,7 @@ mod tests {
         }
     }
 
-    use crate::assets::{DIG_28, LOGO112_RING, LOGO112_WIND, NAME_22, UI_12};
+    use crate::assets::{DIG_28, TEST112_GPS, TEST112_CROSS, NAME_22, UI_12};
 
     /// A screen of noise: what a region is drawn over.
     fn noisy() -> FrameBuffer {
@@ -918,7 +918,7 @@ mod tests {
     #[test]
     fn recorded_or_not_a_region_draws_the_same() {
         let shapes = |p: &mut dyn Panel| {
-            p.mask4(64, 40, &LOGO112_RING, 0xFFFF, Some((&LOGO112_WIND, 0x001F)), 0x0841);
+            p.mask4(64, 40, &TEST112_GPS, 0xFFFF, Some((&TEST112_CROSS, 0x001F)), 0x0841);
             p.fill_r(10, 60, 50, 40, 8, 0xF800);
             p.frame_r(70, 60, 50, 40, 8, 0x07E0);
             for (i, t) in [&b"12"[..], b"34", b"56", b"78", b"90"].iter().enumerate() {
@@ -958,7 +958,7 @@ mod tests {
             p.frame_r(20, 60, 100, 40, 6, 0x07E0);
             p.fill_r(130, 60, 100, 40, 6, 0x001F);
             p.text4(10, 130, b"Fresh", &UI_12, 0xFFFF, 0x0841);
-            p.mask4(64, 150, &LOGO112_RING, 0xFFFF, None, 0x0841);
+            p.mask4(64, 150, &TEST112_GPS, 0xFFFF, None, 0x0841);
         };
         let mut want = noisy();
         Gfx::fill(&mut want as &mut dyn Panel, 0, 20, 240, 280, 0x0841);

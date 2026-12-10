@@ -18,7 +18,7 @@ use ferrite_sim::simcore::Event;
 #[test]
 fn first_run_setup() {
     let mut r = Radio::blank();
-    r.expect_screen("Setup").expect_text("1 of 8").expect_text("Welcome to Ferrite");
+    r.expect_screen("Setup").expect_text("1 of 8").expect_text("Welcome to Toroidal");
     r.run("press OK; expect text \"2 of 8\"; expect text \"Your callsign\"");
     r.run("press OK; expect text \"3 of 8\"; expect text \"Latin America\"; expect text \"Philippines\""); // nine of eleven shown (SETUP-3)
     r.run("press OK; expect text \"4 of 8\""); // Canada: first in the list

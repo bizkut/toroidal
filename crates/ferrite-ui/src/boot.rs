@@ -1,17 +1,16 @@
-//! The boot screen: logo, wordmark, version and callsign, nothing else while the start-up is quick (BOOT-9,
+//! The boot screen: wordmark, version and callsign, nothing else while the start-up is quick (BOOT-9,
 //! decision 215: no progress bar, no "Self-test n of m"); a step that takes long gets one line naming it ([`BootInfo::note`]).
 //! A failed check shows on the same screen, in red, naming the check; the radio then waits for a key (BOOT-10).
 //! With the boot screen set to the owner card (MENU 0 7 3 3, SETUP-11), the card fills the screen instead and
-//! the wordmark, version and self-test shrink to its bottom line (BootC mock-up, less its small logo); a failed
-//! check still shows the logo screen, as the failure matters more.
+//! the wordmark, version and self-test shrink to its bottom line (BootC mock-up); a failed check still shows the
+//! wordmark screen, as the failure matters more. Toroidal draws no logo: the wordmark stands alone.
 //!
-//! BOOT-18 (decision 321): the logo screen animates for its first [`ANIM_MS`] ("Charge and flash",
-//! research/boot-animation/preview.html): the 14 windings fill in dim 25 ms apart, then the logo and the wordmark
-//! flash bright together with a glow that settles. [`draw_at`] draws the screen as the animation has it `t` ms
-//! in, [`frame`] only the logo and the wordmark (the version, the line and the status are never redrawn by it);
-//! from [`ANIM_MS`] on both are the still screen's pixels. The owner card doesn't animate.
+//! BOOT-18 (decision 321): the wordmark screen animates for its first [`ANIM_MS`]: at [`FLASH_AT`] the wordmark
+//! flashes in bright with a glow that settles. [`draw_at`] draws the screen as the animation has it `t` ms in,
+//! [`frame`] only the wordmark's line (the version, the line and the status are never redrawn by it); from
+//! [`ANIM_MS`] on it is the still screen's pixels. The owner card doesn't animate.
 use crate::assets::*;
-use crate::bootanim::{self, Logo, Name, WINDINGS};
+use crate::bootanim::{self, Name};
 use crate::gfx::{blend, text4_ink, text4_width, Align, Gfx, BG, BLUE, LINE, RED, SUB, TEXT};
 use crate::panel::Panel;
 use crate::theme::{ink_on, map, map_bg};
@@ -93,25 +92,25 @@ pub fn update(lcd: &mut impl Panel, b: &BootInfo) {
     paint(lcd, b, false)
 }
 
-/// Whether `b` shows the owner card (the logo screen otherwise): a change needs [`draw`].
+/// Whether `b` shows the owner card (the wordmark screen otherwise): a change needs [`draw`].
 pub fn shows_card(b: &BootInfo) -> bool {
     b.owner.is_some() && !b.checks.iter().any(|c| c.state == State::Fail)
 }
 
-/// BOOT-18: [`draw`] with the logo and the wordmark as the animation has them `t` ms in (at 0 not there yet).
+/// BOOT-18: [`draw`] with the wordmark as the animation has it `t` ms in (at 0 not there yet).
 pub fn draw_at(lcd: &mut impl Panel, b: &BootInfo, t: u32) {
     paint_at(lcd, b, true, Some(t))
 }
 
-/// BOOT-18: one frame of the animation, `t` ms in: only the logo's square and the wordmark's line (every pixel of
-/// them once, no blank between). Nothing on the owner card. From [`ANIM_MS`] on, the still screen's pixels.
+/// BOOT-18: one frame of the animation, `t` ms in: only the wordmark's line (every pixel of it once, no blank
+/// between). Nothing on the owner card. From [`ANIM_MS`] on, the still screen's pixels.
 pub fn frame(lcd: &mut impl Panel, b: &BootInfo, t: u32) {
     if !shows_card(b) {
         anim(lcd, t)
     }
 }
 
-/// BOOT-9: the logo screen shows at least this long, ms.
+/// BOOT-9: the wordmark screen shows at least this long, ms.
 pub const LOGO_MS: u32 = 1500;
 /// BOOT-9 (decision 531, #268): the owner card shows at least this long, ms (any key skips it), long enough for a
 /// finder to read it.
@@ -127,17 +126,11 @@ pub fn ends(t: u32, card: bool, done: bool, skip: bool, animating: bool) -> bool
     (done && (t >= least || skip) && !animating) || (!done && t >= CHECKS_MS) || t >= least.max(CHECKS_MS)
 }
 
-/// BOOT-18: the animation's length, ms: the windings fill from 100 ms, 25 ms apart; the flash at [`FLASH_AT`];
-/// the glow settled by here, and the screen is the still one.
+/// BOOT-18: the animation's length, ms: the flash at [`FLASH_AT`]; the glow settled by here, and the screen is the
+/// still one.
 pub const ANIM_MS: u32 = 1300;
-/// The first winding starts to fill, ms.
-const FILL_AT: u32 = 100;
-/// One winding to the next, ms.
-const FILL_MS: u32 = 25;
-/// A winding's fade in, ms.
-const FILL_RISE: u32 = 90;
-/// The flash: the last winding filled, then a 180 ms pause.
-pub const FLASH_AT: u32 = FILL_AT + WINDINGS as u32 * FILL_MS + 180;
+/// The flash, ms: the wordmark lights (the boot sound keeps the timing it had with the logo's windings).
+pub const FLASH_AT: u32 = 630;
 /// The flash's strength (0-255) every 10 ms from [`FLASH_AT`]: a 60 ms rise, then the preview's decay
 /// (e^(-t/260 ms)) scaled to reach 0 at [`ANIM_MS`] so the last frame is the still one. Read once a frame: a
 /// `const`, in the slow flash.
@@ -153,9 +146,10 @@ const NAME_Y: (i32, i32) = (188 - 40, 188 - 40 + 48);
 const NAME_REACH: i32 = 15;
 const NAME_IN: i32 = 10;
 const NAME_CORE_Y: (i32, i32) = (168, 180);
-/// The halos' strongest levels (of 15) at the flash's peak: about the preview's glow seen through its blur.
-const LOGO_HALO: u32 = 6;
+/// The halo's strongest level (of 15) at the flash's peak: about the preview's glow seen through its blur.
 const NAME_HALO: u32 = 6;
+/// The wordmark.
+const WORDMARK: &[u8] = b"TOROIDAL";
 
 /// x/den eased out (cubic) as 0-256; x past den is 256.
 fn ease(x: u32, den: u32) -> u32 {
@@ -176,63 +170,29 @@ fn flash(t: u32) -> u32 {
     FLASH.get(((t - FLASH_AT) / 10) as usize).map_or(0, |&f| f as u32)
 }
 
-/// One frame: the logo and the wordmark as they are `t` ms in. Worked out here once a frame; the pixels are
-/// `bootanim`'s.
+/// One frame: the wordmark as it is `t` ms in. Worked out here once a frame; the pixels are `bootanim`'s.
 #[inline(never)]
 fn anim(lcd: &mut dyn Panel, t: u32) {
     let t = t.min(ANIM_MS);
-    let bg = map_bg(BG);
-    let (ring, wind, hi) = (ink_on(map(SUB), bg), ink_on(map(BLUE), bg), ink_on(map(TEXT), bg));
-    let f = flash(t);
-    let flashed = t >= FLASH_AT;
-    let mut halo = [0u16; 16];
-    for (a, c) in halo.iter_mut().enumerate() {
-        *c = blend(bg, wind, a as u8);
-    }
-    // The ring: up to a third while the windings fill, then full in 120 ms from the flash.
-    let ring_a = if flashed { 82 + 174 * ease(t - FLASH_AT, 120) / 256 } else { 82 * ease(t, 200) / 256 };
-    let ring = match level(ring_a) {
-        15 => ring,
-        a => blend(bg, ring, a),
-    };
-    // Each winding: dim (0.37) in 90 ms from its turn; from the flash full, tinted toward white by the flash.
-    let tint = blend(wind, hi, level(230 * f / 255));
-    let wind: [(u16, u8); WINDINGS] = core::array::from_fn(|i| {
-        let at = FILL_AT + i as u32 * FILL_MS;
-        if flashed {
-            (tint, 15)
-        } else {
-            (wind, level(95 * ease(t.saturating_sub(at), FILL_RISE) * (t >= at) as u32 / 256))
-        }
-    });
-    let peak = |k: u32| ((k * f + 127) / 255) as u8;
-    if crate::logo::present() {
-        // UPD-23: no logo part, the wordmark alone
-        bootanim::logo(lcd, 64, 28, &Logo { bg, ring, wind, halo, peak: peak(LOGO_HALO) });
-    }
-    if !flashed {
+    if t < FLASH_AT {
         return; // the wordmark's line stays as drawn: empty
     }
+    let bg = map_bg(BG);
+    let (glow, hi) = (ink_on(map(BLUE), bg), ink_on(map(TEXT), bg));
+    let mut halo = [0u16; 16];
+    for (a, c) in halo.iter_mut().enumerate() {
+        *c = blend(bg, glow, a as u8);
+    }
+    let peak = ((NAME_HALO * flash(t) + 127) / 255) as u8;
     // The wordmark in 90 ms from the flash, as the still screen places it (text4_aligned, centred on its ink).
-    let s = b"FERRITE";
+    let s = WORDMARK;
     let w = text4_width(s, &WORD_40);
     let (l, r) = text4_ink(s, &WORD_40).unwrap_or((0, w));
     let x = 120 - (l + r) / 2;
     let core = (x + l + NAME_IN, x + r - NAME_IN, NAME_CORE_Y.0, NAME_CORE_Y.1);
     let area = (x.min(x + l - NAME_REACH), (x + w).max(x + r + NAME_REACH), NAME_Y.0, NAME_Y.1);
-    let name = Name { bg, fg: hi, alpha: level(ease(t - FLASH_AT, 90)), halo, peak: peak(NAME_HALO), core, reach: NAME_REACH };
+    let name = Name { bg, fg: hi, alpha: level(ease(t - FLASH_AT, 90)), halo, peak, core, reach: NAME_REACH };
     bootanim::name(lcd, s, &WORD_40, x, 188, area, &name);
-}
-
-/// The still logo (the animation's last frame: the ring and the windings at full), when the logo part is there
-/// (UPD-23); the wordmark alone otherwise.
-#[inline(never)]
-fn still_logo(lcd: &mut dyn Panel) {
-    if crate::logo::present() {
-        let bg = map_bg(BG);
-        let (ring, wind) = (ink_on(map(SUB), bg), ink_on(map(BLUE), bg));
-        bootanim::logo(lcd, 64, 28, &Logo { bg, ring, wind: [(wind, 15); WINDINGS], halo: [bg; 16], peak: 0 });
-    }
 }
 
 fn paint(lcd: &mut impl Panel, b: &BootInfo, full: bool) {
@@ -251,8 +211,7 @@ fn paint_at(lcd: &mut impl Panel, b: &BootInfo, full: bool, t: Option<u32>) {
         if let Some(t) = t {
             anim(lcd, t);
         } else {
-            still_logo(lcd);
-            lcd.text4_aligned(120, 188, Align::Center, b"FERRITE", &WORD_40, TEXT, BG);
+            lcd.text4_aligned(120, 188, Align::Center, WORDMARK, &WORD_40, TEXT, BG);
         }
         lcd.text4_aligned(120, 209, Align::Center, b.version.as_bytes(), &UI_12, SUB, BG);
         if let Some(l) = b.line {
@@ -273,14 +232,14 @@ fn paint_at(lcd: &mut impl Panel, b: &BootInfo, full: bool, t: Option<u32>) {
     crate::widgets::field(lcd, 0, 240, 298, 320, 308, more, const { &crate::widgets::st(&UI_12, SUB, BG, Align::Center) });
 }
 
-/// The owner card (D13, BootC mock-up): who owns the radio and how to reach them, with the logo, version and
+/// The owner card (D13, BootC mock-up): who owns the radio and how to reach them, with the wordmark, version and
 /// self-test in one line at the bottom. Any key skips it (the firmware's UI task).
 fn card(lcd: &mut impl Panel, b: &BootInfo, o: &Owner, done: i32, n: i32, full: bool) {
     if full {
         card_static(lcd, b, o);
     }
     // The bottom line: wordmark and version, the self-test on the right (the version gives way); the bar.
-    let x = 12 + crate::gfx::text4_width(b"FERRITE", &UI_12B);
+    let x = 12 + crate::gfx::text4_width(WORDMARK, &UI_12B);
     // A slow step's note on the right (the version gives way); nothing while the start-up is quick (decision 215).
     let _ = (done, n);
     let status: &[u8] = b.note.unwrap_or(b"");
@@ -311,7 +270,7 @@ fn card_static(lcd: &mut impl Panel, b: &BootInfo, o: &Owner) {
             y += 17;
         }
     }
-    lcd.text4(12, 277, b"FERRITE", &UI_12B, TEXT, BG);
+    lcd.text4(12, 277, WORDMARK, &UI_12B, TEXT, BG);
     hint_bar(lcd, &[("Any key", "skip"), ("", "Set in Console")]);
 }
 
@@ -328,7 +287,7 @@ mod tests {
         BootInfo { version: "v0.9.0", callsign: Some(b"va7fer"), line: Some(b"Hello"), owner, checks, note: None }
     }
 
-    /// BOOT-9 (decision 531, #268): the owner card shows at least 8 s, any key skips it; the logo at least 1.5 s;
+    /// BOOT-9 (decision 531, #268): the owner card shows at least 8 s, any key skips it; the wordmark at least 1.5 s;
     /// a check still pending at 5 s ends the boot screen (it counts as failed) even while the card shows.
     #[test]
     fn the_owner_card_shows_8_s_unless_a_key_skips_it() {
@@ -337,7 +296,7 @@ mod tests {
         assert!(!ends(7999, true, true, false, false));
         assert!(ends(8000, true, true, false, false));
         assert!(ends(600, true, true, true, false));
-        // The logo: 1.5 s, not before the animation ends.
+        // The wordmark screen: 1.5 s, not before the animation ends.
         assert!(!ends(1499, false, true, false, false));
         assert!(ends(1500, false, true, false, false));
         assert!(!ends(1500, false, true, false, true));
@@ -348,9 +307,9 @@ mod tests {
     }
 
     /// BOOT-10: a failed check names itself in red ("failed" when it has no value of its own) with "Any key:
-    /// continue" under it, on the logo screen even when the owner card is set.
+    /// continue" under it, on the wordmark screen even when the owner card is set.
     #[test]
-    fn a_failed_check_shows_in_red_on_the_logo_screen() {
+    fn a_failed_check_shows_in_red_on_the_wordmark_screen() {
         let owner = Owner { name: b"Alex", phone: b"", email: b"", email_more: b"" };
         let bad = [Check { label: "Flash", value: "", state: State::Fail }];
         let b = info(Some(owner), &bad);
@@ -359,10 +318,10 @@ mod tests {
         draw(&mut fb, &b);
         assert!(count(&fb, 276, 298, RED) > 50, "the check's line in red");
         assert!((298..320).flat_map(|y| (0..240).map(move |x| (x, y))).any(|(x, y)| fb.at(x, y) != BG), "any key: continue");
-        assert!(count(&fb, 28, 140, BLUE) > 100, "the logo");
+        assert!(count(&fb, NAME_Y.0, NAME_Y.1, TEXT) > 100, "the wordmark");
     }
 
-    /// BOOT-9.1: with every check fine, the logo screen's foot says "Press # for help" (a line of text there).
+    /// BOOT-9.1: with every check fine, the wordmark screen's foot says "Press # for help" (a line of text there).
     #[test]
     fn the_foot_says_hash_is_help() {
         let ok = [Check { label: "Flash", value: "", state: State::Ok }];
@@ -395,28 +354,9 @@ mod tests {
         fb.px[(y0 * 240) as usize..(y1 * 240) as usize].to_vec()
     }
 
-    fn nib(raw: &[u8], i: usize) -> u8 {
-        if i.is_multiple_of(2) { raw[i / 2] >> 4 } else { raw[i / 2] & 15 }
-    }
-
-    /// The pixels of winding `k` off the ring (by the logo's masks) that differ from the ground.
-    fn lit(fb: &FrameBuffer, k: usize) -> usize {
-        let mut n = 0;
-        for row in 0..112 {
-            for col in 0..112 {
-                let i = (row * 112 + col) as usize;
-                let ours = nib(&LOGO112_WIND_RAW, i) >= 8 && nib(&LOGO112_RING_RAW, i) == 0;
-                if ours && bootanim::winding(2 * col + 1 - 112, 2 * row + 1 - 112) == k && fb.at(64 + col, 28 + row) != BG {
-                    n += 1;
-                }
-            }
-        }
-        n
-    }
-
     /// BOOT-18.1: from [`ANIM_MS`] on, the animated screen is the still one, pixel for pixel, in every theme: the
-    /// boot screen after the animation is unchanged. A frame writes only the logo's square and the wordmark's
-    /// line, never the version under them.
+    /// boot screen after the animation is unchanged. A frame writes only the wordmark's line, never the version
+    /// under it.
     #[test]
     fn the_animation_ends_on_the_still_screen() {
         for theme in [crate::theme::DARK, crate::theme::DAYLIGHT, crate::theme::NIGHT_RED, crate::theme::CYBERPUNK, crate::theme::COLOR] {
@@ -438,7 +378,7 @@ mod tests {
             for y in 0..320 {
                 for x in 0..240 {
                     let i = (y * 240 + x) as usize;
-                    let ours = (64..176).contains(&x) && (28..140).contains(&y) || (NAME_Y.0..NAME_Y.1).contains(&y);
+                    let ours = (NAME_Y.0..NAME_Y.1).contains(&y);
                     assert!(ours || f.writes[i] == before[i], "theme {theme}: ({x}, {y}) written by a frame");
                 }
             }
@@ -447,7 +387,7 @@ mod tests {
     }
 
     /// BOOT-18.1: the version (and the line and status under it) are on the screen from the first frame and never
-    /// animated; the logo and the wordmark aren't there yet.
+    /// animated; the wordmark isn't there yet, and stays away until the flash.
     #[test]
     fn the_version_is_there_from_the_first_frame() {
         let b = info(None, &[]);
@@ -455,52 +395,28 @@ mod tests {
         draw(&mut still, &b);
         draw_at(&mut first, &b, 0);
         assert!(shot(&still, NAME_Y.1, 320) == shot(&first, NAME_Y.1, 320), "below the wordmark: as the still screen");
-        assert!(shot(&first, 0, NAME_Y.1).iter().all(|&c| c == BG), "no logo or wordmark yet");
+        assert!(shot(&first, 0, NAME_Y.1).iter().all(|&c| c == BG), "no wordmark yet");
+        draw_at(&mut first, &b, FLASH_AT - 1);
+        assert!(shot(&first, 0, NAME_Y.1).iter().all(|&c| c == BG), "no wordmark before the flash");
     }
 
-    /// BOOT-18.1: the windings fill in turn, 25 ms apart from 100 ms, dim; the wordmark only from the flash.
+    /// BOOT-18.1: at the flash the wordmark lights with a glow round it (where the still screen has the ground),
+    /// faded out by the version's line; it settles back by [`ANIM_MS`].
     #[test]
-    fn the_windings_fill_in_turn() {
-        let b = info(None, &[]);
-        let mut fb = FrameBuffer::new();
-        for k in 0..WINDINGS {
-            let t = FILL_AT + k as u32 * FILL_MS + 10;
-            draw_at(&mut fb, &b, t);
-            assert!(lit(&fb, k) > 50, "winding {k} filling at {t} ms");
-            if k + 1 < WINDINGS {
-                assert_eq!(lit(&fb, k + 1), 0, "winding {} not yet at {t} ms", k + 1);
-            }
-            assert!(shot(&fb, NAME_Y.0, NAME_Y.1).iter().all(|&c| c == BG), "no wordmark before the flash");
-        }
-        // Dim: at the end of the charge every winding is lit, but well under its full colour.
-        draw_at(&mut fb, &b, FLASH_AT - 1);
-        assert!((0..WINDINGS).all(|k| lit(&fb, k) > 50));
-        let mut sfb = FrameBuffer::new();
-        draw(&mut sfb, &b);
-        // The blue channel over the ground's, summed over the logo's square.
-        let blue = |f: &FrameBuffer| -> u32 { (28..140).flat_map(|y| (64..176).map(move |x| (x, y))).map(|(x, y)| ((f.at(x, y) & 31) - (BG & 31)) as u32).sum() };
-        assert!(blue(&fb) * 2 < blue(&sfb), "dim before the flash: {} against {}", blue(&fb), blue(&sfb));
-    }
-
-    /// BOOT-18.1: at the flash the logo and the wordmark light together, brighter than the still screen, with a
-    /// glow past the ring (where the still screen has the ground); it settles back by [`ANIM_MS`].
-    #[test]
-    fn the_flash_lights_logo_and_name_together() {
+    fn the_flash_lights_the_name() {
         let b = info(None, &[]);
         let (mut sfb, mut fb) = (FrameBuffer::new(), FrameBuffer::new());
         draw(&mut sfb, &b);
         draw_at(&mut fb, &b, FLASH_AT + 60);
-        let red = |f: &FrameBuffer, y0: i32, y1: i32| -> u32 { (y0..y1).flat_map(|y| (0..240).map(move |x| (x, y))).map(|(x, y)| (f.at(x, y) >> 11) as u32).sum() };
-        assert!(red(&fb, 28, 140) > red(&sfb, 28, 140) + 1000, "the logo brighter than still");
-        assert!(red(&fb, NAME_Y.0, NAME_Y.1) * 2 > red(&sfb, NAME_Y.0, NAME_Y.1), "the wordmark there");
-        assert_ne!(fb.at(120, 28 + 56 - 47), BG, "a glow above the ring");
-        assert_eq!(sfb.at(120, 28 + 56 - 47), BG);
+        let blue = |f: &FrameBuffer| -> u32 { (NAME_Y.0..NAME_Y.1).flat_map(|y| (0..240).map(move |x| (x, y))).map(|(x, y)| (f.at(x, y) & 31) as u32).sum() };
+        assert!(blue(&fb) > blue(&sfb) + 1000, "a glow: {} against {}", blue(&fb), blue(&sfb));
         assert_ne!(fb.at(120, NAME_Y.1 - 8), BG, "a glow under the wordmark");
+        assert_eq!(sfb.at(120, NAME_Y.1 - 8), BG);
         assert_eq!(fb.at(120, NAME_Y.1 - 1), BG, "faded out by the version's line");
         draw_at(&mut fb, &b, FLASH_AT + 400);
-        let mid = red(&fb, 28, 140);
+        let mid = blue(&fb);
         draw_at(&mut fb, &b, FLASH_AT + 60);
-        assert!(mid < red(&fb, 28, 140), "settling");
+        assert!(mid < blue(&fb), "settling");
     }
 
     /// BOOT-18.4: the owner card isn't animated: a frame draws nothing on it.
@@ -514,9 +430,9 @@ mod tests {
         assert!(fb.writes == before);
     }
 
-    /// BOOT-9: an update repaints only the status line (the logo stays as drawn: redrawing it flashed on the radio).
+    /// BOOT-9: an update repaints only the status line (the wordmark stays as drawn: redrawing it flashed on the radio).
     #[test]
-    fn an_update_leaves_the_logo_alone() {
+    fn an_update_leaves_the_wordmark_alone() {
         let mut fb = FrameBuffer::new();
         let pending = [Check { label: "GPS", value: "", state: State::Pending }];
         let b = BootInfo { note: Some(b"Checking GPS"), ..info(None, &pending) };

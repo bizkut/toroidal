@@ -2111,7 +2111,7 @@ fn ssb_write_shapes() {
     let mut pc = Pc::new(true);
     assert_eq!(pc.ask(msg::SSB_WRITE, &[CHECK]), (Status::Ok as u8, std::vec![0]), "none held");
     let (st, why) = pc.ask(msg::SSB_WRITE, &begin(15_832, &[0x5A; 32]));
-    assert_eq!((st, &why[..]), (Status::Invalid as u8, &b"ssb: not the stock patch Ferrite knows"[..]));
+    assert_eq!((st, &why[..]), (Status::Invalid as u8, &b"ssb: not the stock patch Toroidal knows"[..]));
     assert_eq!(pc.ask(msg::SSB_WRITE, &begin(15_830, &KNOWN_SHA256)).0, Status::BadArg as u8, "not whole records");
     assert_eq!(pc.ask(msg::SSB_WRITE, &begin(16_384, &KNOWN_SHA256)).0, Status::BadArg as u8, "past the region");
     assert_eq!(pc.ask(msg::SSB_WRITE, &begin(15_832, &KNOWN_SHA256)[..36]).0, Status::BadArg as u8);

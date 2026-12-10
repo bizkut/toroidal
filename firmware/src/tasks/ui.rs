@@ -346,8 +346,8 @@ pub async fn task() {
             store.extra.aprs.after_id(n);
         }
     }
-    // The SPI parts (decision 335: the text pack, the logo, the terminal's templates): each checked once here (its
-    // build ID and CRC, about 30 KB read), before the boot screen draws the logo.
+    // The SPI parts (decision 335: the text pack, the logo's, the terminal's templates): each checked once here (its
+    // build ID and CRC, about 30 KB read), before the boot screen draws.
     if flash.is_some() {
         ferrite_core::part::set_reader(store::part_read);
         let ok = ferrite_core::part::mount();
@@ -377,10 +377,10 @@ pub async fn task() {
     let level = ferrite_app::lights::BRIGHTNESS[set.brightness() as usize - 1]; // 0 7 4 2 from here on
     backlight::set(level);
     backlight::keypad(level);
-    // D13: the owner card instead of the logo when 0 7 3 3 picks it and the card has something on it (BOOT-9).
-    // The bring-up build never mounts the store, so its settings are the defaults: always the logo there.
+    // D13: the owner card instead of the wordmark when 0 7 3 3 picks it and the card has something on it (BOOT-9).
+    // The bring-up build never mounts the store, so its settings are the defaults: always the wordmark there.
     let card = set.boot_owner().is_some();
-    // The logo for at least 1.5 s (the owner card 8 s, decision 531; any key skips it), until every check has
+    // The wordmark for at least 1.5 s (the owner card 8 s, decision 531; any key skips it), until every check has
     // reported (at most 5 s: a check still pending then counts as failed): boot::ends. Only this screen waits: the
     // store is mounted and the other tasks run their checks meanwhile.
     let (mut menu_held, mut skip) = (false, false);
@@ -389,16 +389,16 @@ pub async fn task() {
     ferrite_ui::theme::set(set.theme); // the boot screen in the saved theme (0 7 1)
     ferrite_ui::theme::set_color(set.theme_color);
     let start = Instant::now();
-    // BOOT-18 (decision 321): the logo screen animates for its first ANIM_MS, about 30 frames a second, redrawing
-    // only the logo and the wordmark, the self-test running underneath; the Radio task plays the boot sound timed
-    // from the same start. The owner card stays as it is. The logo shows 1.5 s at least anyway, so the animation
+    // BOOT-18 (decision 321): the wordmark screen animates for its first ANIM_MS, about 30 frames a second, redrawing
+    // only the wordmark, the self-test running underneath; the Radio task plays the boot sound timed
+    // from the same start. The owner card stays as it is. The wordmark shows 1.5 s at least anyway, so the animation
     // never makes a boot longer.
     let mut animating = !card;
     if animating {
         let _ = RADIO.try_send(RadioCmd::BootSound { at: start.as_millis() as u32 });
     }
     // The boot screen is drawn whole once, then only its progress as checks finish (BOOT-9; a whole redraw per
-    // check flashed the logo on the radio). Whole again only if a failure turns the owner card into the logo.
+    // check flashed the logo on the radio). Whole again only if a failure turns the owner card into the wordmark screen.
     let mut shown: Option<(bool, [u8; 8])> = None;
     loop {
         for (c, s) in checks.iter_mut().zip(&CHECK_STATE) {
@@ -437,7 +437,7 @@ pub async fn task() {
             _ if animating => boot::draw_at(&mut lcd, &info, ms),
             _ => boot::draw(&mut lcd, &info),
         }
-        // BOOT-18: the next frame (the last one, at ANIM_MS or after, is the still screen's logo and wordmark).
+        // BOOT-18: the next frame (the last one, at ANIM_MS or after, is the still screen's wordmark).
         if animating && shown.is_some() {
             boot::frame(&mut lcd, &info, ms);
             animating = ms < boot::ANIM_MS;
@@ -533,7 +533,7 @@ pub async fn task() {
     bringup::line(match (cfg!(feature = "bringup"), store.mounted()) {
         (true, _) => b"store: not mounted (bring-up build)",
         (false, ferrite_store::store::Mounted::Ok) => b"store: mounted",
-        (false, ferrite_store::store::Mounted::FirstBoot) => b"store: first boot (Ferrite's areas formatted)",
+        (false, ferrite_store::store::Mounted::FirstBoot) => b"store: first boot (Toroidal's areas formatted)",
         (false, ferrite_store::store::Mounted::Failed) => b"store: FAILED (nothing is saved this power-on)",
         // UPD-16: another layout's data, left alone for Console (the App shows D25 from its first tick)
         (false, ferrite_store::store::Mounted::Update(_)) => b"store: another layout's data: finish the update in Ferrite Console",
@@ -1524,9 +1524,9 @@ fn front_key(i: &Input) -> bool {
 fn boot_report(flash: Option<(u32, u32)>, checks: &[Check], key_seen: bool) {
     bringup::linef(|b| {
         if cfg!(feature = "bringup") {
-            let _ = ufmt::uwrite!(b, "Ferrite {} bring-up build: nothing is written to the SPI flash", VERSION);
+            let _ = ufmt::uwrite!(b, "Toroidal {} bring-up build: nothing is written to the SPI flash", VERSION);
         } else {
-            let _ = ufmt::uwrite!(b, "Ferrite {} {}", VERSION, ferrite_core::build());
+            let _ = ufmt::uwrite!(b, "Toroidal {} {}", VERSION, ferrite_core::build());
             if !ferrite_core::OFFICIAL {
                 b.push(b" (unofficial build)"); // SELF-5.1
             }

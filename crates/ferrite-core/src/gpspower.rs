@@ -454,7 +454,7 @@ impl NmeaSet {
 pub fn casic_refused(id: u8, arg: u16) -> Option<&'static str> {
     match (id, arg) {
         (CAS_NMEA, 0..=2) => None,
-        (CAS_NMEA, _) => Some("CAS03 is only NMEA off (0) or Ferrite's set (1, 2 sky)"),
+        (CAS_NMEA, _) => Some("CAS03 is only NMEA off (0) or Toroidal's set (1, 2 sky)"),
         (CAS_QUERY, 0 | 1 | 2 | 4 | 6) => None,
         (CAS_QUERY, _) => Some("CAS06 takes 0, 1, 2, 4 or 6"),
         (CAS_STANDBY, 1..) => None,

@@ -66,7 +66,7 @@ fn every_refusal_has_a_reason_and_maybe_a_fix() {
 }
 
 /// CAL-20.1 (issue #40): the lock names the check that failed, as About does: the MCU, a blank or invalid
-/// calibration, or one changed since Ferrite first read it (with how to use it as it is).
+/// calibration, or one changed since Toroidal first read it (with how to use it as it is).
 #[test]
 fn the_lock_names_its_check() {
     use ferrite_core::msg::CalState;
@@ -75,7 +75,7 @@ fn the_lock_names_its_check() {
     for (cal, text) in [
         (CalState::Blank, "the calibration is blank."),
         (CalState::Invalid, "a calibration value failed its check (Passed)."),
-        (CalState::CrcMismatch, "the calibration changed since Ferrite first read it."),
+        (CalState::CrcMismatch, "the calibration changed since Toroidal first read it."),
     ] {
         t.dev.selftest.cal = cal;
         t.app.screen = Screen::Home;

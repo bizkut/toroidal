@@ -66,7 +66,7 @@ fn terminal_over_bluetooth() {
     sim.bt_feed(b"\r");
     run(&mut sim, &mut t, 200);
     let page = sim.bt_take();
-    assert!(page.windows(7).any(|w| w == b"Ferrite"), "the splash on Bluetooth");
+    assert!(page.windows(8).any(|w| w == b"Toroidal"), "the splash on Bluetooth");
     assert!(sim.term_take().is_empty());
     sim.term_feed(b"\r");
     run(&mut sim, &mut t, 200);

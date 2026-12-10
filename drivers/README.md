@@ -1,6 +1,6 @@
 # uradio
 
-**Drivers for the chips in a handheld radio**: written for [Ferrite](../README.md), an open
+**Drivers for the chips in a handheld radio**: written for [Toroidal](../README.md), built from Ferrite, an open
 firmware for the Radtel RT-950 Pro, and usable on anything with the same parts.
 
 | Crate | Chip | Status |
@@ -33,4 +33,4 @@ Commits are AI-assisted.
 
 ## Licence
 
-[PolyForm Noncommercial 1.0.0](../LICENSE.md), as the rest of Ferrite.
+[PolyForm Noncommercial 1.0.0](../LICENSE.md), as the rest of Toroidal.

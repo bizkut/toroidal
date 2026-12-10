@@ -1,3 +1,5 @@
+This repository is Toroidal, a changed build of Ferrite: it follows this page, so it has its own name and no Ferrite logo.
+
 # Names and logo
 
 The licence covers Ferrite's code. This page covers its names and logo.

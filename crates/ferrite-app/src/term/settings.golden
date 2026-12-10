@@ -2460,8 +2460,8 @@ A  VFO                   145.50000   NFM               idle       active  B  VFO
 :_ :set 0 9 5 10_ Squelch: one of Chip, Software
 :_ :set 0 9 5 none_ Squelch: one of Chip, Software
 :_ :set 0 9 9 3 xyzzy_ Terminal colour: one of Off, On
-:_ :set 0 9 9 3 on_ Ferrite 0.9.11   RT-950 Pro              cable 115200                   14:32   Ferrite terminal   type a number, or move and press Enter  1  Radio         the slots, tuning and quick settings (MENU)                   Radio now 0 9 9 3 Terminal colour: On
-:_ :set 0 9 9 3 off_ Ferrite 0.9.11   RT-950 Pro              cable 115200                   14:32   Ferrite terminal   type a number, or move and press Enter  1  Radio         the slots, tuning and quick settings (MENU)                   Radio now 0 9 9 3 Terminal colour: Off
+:_ :set 0 9 9 3 on_ Toroidal 0.9.11   RT-950 Pro             cable 115200                   14:32   Toroidal terminal   type a number, or move and press Enter  1  Radio         the slots, tuning and quick settings (MENU)                   Radio now 0 9 9 3 Terminal colour: On
+:_ :set 0 9 9 3 off_ Toroidal 0.9.11   RT-950 Pro             cable 115200                   14:32   Toroidal terminal   type a number, or move and press Enter  1  Radio         the slots, tuning and quick settings (MENU)                   Radio now 0 9 9 3 Terminal colour: Off
 :_ :set 0 9 9 3 1_ Terminal colour: one of Off, On
 :_ :set 0 9 9 3 2_ Terminal colour: one of Off, On
 :_ :set 0 9 9 3 10_ Terminal colour: one of Off, On
@@ -2831,7 +2831,7 @@ set 0 8 8 3 180°                 # Phase
 set 0 9 1 1 5 min                 # Auto lock
 set 0 9 2 3 Link                  # Cable port
 -- get
-Ferrite 0.9.11   N0CALL   RT-950 Pro     cable 115200                   14:32    Battery 7.9 V   GPS off   Bluetooth off   Battery Save 3 :_ :get 0 1 1_ 0 1 1 Watch: Off (not the default)
+Toroidal 0.9.11   N0CALL   RT-950 Pro    cable 115200                   14:32    Battery 7.9 V   GPS off   Bluetooth off   Battery Save 3 :_ :get 0 1 1_ 0 1 1 Watch: Off (not the default)
 :_ :get 0 1 2_ 0 1 2 Resume: 8 s (not the default)
 :_ :get 0 1 3_ 0 1 3 Priority check: Off (not the default)
 :_ :get 0 1 4_ 0 1 4 Range presets: 4 presets
@@ -4997,8 +4997,8 @@ A  VFO                   145.50000   NFM               idle       active  B  VFO
 :_ :set 0 9 5 10_ Squelch: one of Chip, Software
 :_ :set 0 9 5 none_ Squelch: one of Chip, Software
 :_ :set 0 9 9 3 xyzzy_ Terminal colour: one of Off, On
-:_ :set 0 9 9 3 on_ Ferrite 0.9.11   N0CALL   RT-950 Pro     cable 115200                   14:32   Ferrite terminal   type a number, or move and press Enter  1  Radio         the slots, tuning and quick settings (MENU)                   Radio now 0 9 9 3 Terminal colour: On
-:_ :set 0 9 9 3 off_ Ferrite 0.9.11   N0CALL   RT-950 Pro     cable 115200                   14:32   Ferrite terminal   type a number, or move and press Enter  1  Radio         the slots, tuning and quick settings (MENU)                   Radio now 0 9 9 3 Terminal colour: Off
+:_ :set 0 9 9 3 on_ Toroidal 0.9.11   N0CALL   RT-950 Pro    cable 115200                   14:32   Toroidal terminal   type a number, or move and press Enter  1  Radio         the slots, tuning and quick settings (MENU)                   Radio now 0 9 9 3 Terminal colour: On
+:_ :set 0 9 9 3 off_ Toroidal 0.9.11   N0CALL   RT-950 Pro    cable 115200                   14:32   Toroidal terminal   type a number, or move and press Enter  1  Radio         the slots, tuning and quick settings (MENU)                   Radio now 0 9 9 3 Terminal colour: Off
 :_ :set 0 9 9 3 1_ Terminal colour: one of Off, On
 :_ :set 0 9 9 3 2_ Terminal colour: one of Off, On
 :_ :set 0 9 9 3 10_ Terminal colour: one of Off, On
@@ -7506,8 +7506,8 @@ A  VFO                   145.50000   NFM               idle       active  B  VFO
 :_ :set 0 9 5 10_ Squelch: one of Chip, Software
 :_ :set 0 9 5 none_ Squelch: one of Chip, Software
 :_ :set 0 9 9 3 xyzzy_ Terminal colour: one of Off, On
-:_ :set 0 9 9 3 on_ Ferrite 0.9.11   RT-950 Pro              cable 115200                   14:32   Ferrite terminal   type a number, or move and press Enter  1  Radio         the slots, tuning and quick settings (MENU)                   Radio now 0 9 9 3 Terminal colour: On
-:_ :set 0 9 9 3 off_ Ferrite 0.9.11   RT-950 Pro              cable 115200                   14:32   Ferrite terminal   type a number, or move and press Enter  1  Radio         the slots, tuning and quick settings (MENU)                   Radio now 0 9 9 3 Terminal colour: Off
+:_ :set 0 9 9 3 on_ Toroidal 0.9.11   RT-950 Pro             cable 115200                   14:32   Toroidal terminal   type a number, or move and press Enter  1  Radio         the slots, tuning and quick settings (MENU)                   Radio now 0 9 9 3 Terminal colour: On
+:_ :set 0 9 9 3 off_ Toroidal 0.9.11   RT-950 Pro             cable 115200                   14:32   Toroidal terminal   type a number, or move and press Enter  1  Radio         the slots, tuning and quick settings (MENU)                   Radio now 0 9 9 3 Terminal colour: Off
 :_ :set 0 9 9 3 1_ Terminal colour: one of Off, On
 :_ :set 0 9 9 3 2_ Terminal colour: one of Off, On
 :_ :set 0 9 9 3 10_ Terminal colour: one of Off, On

@@ -8,7 +8,7 @@ Hz mark, 2200 Hz space, 1200 bit/s). It is `no_std`, allocates nothing, and uses
 address field of a repaired frame.
 
 Part of [udigimodes](../../README.md), digital-mode libraries for microcontrollers. Written for
-[Ferrite](../../README.md), free firmware for the Radtel RT-950 Pro handheld. The radio's BK4829
+[Toroidal](../../README.md), free firmware for the Radtel RT-950 Pro handheld built from Ferrite. The radio's BK4829
 has FFSK modems for commercial signalling (1200/1800 Hz and 1200/2400 Hz) but not Bell 202, so APRS needs a software
 modem.
 

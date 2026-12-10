@@ -1,7 +1,8 @@
 //! UPD-21 – UPD-23 (decision 335): the simulator with no SPI parts (`--no-parts`), as a radio whose update file's
 //! parts weren't written: every user of a part falls back. A menu note is left out, the self-test says the parts
 //! are missing, the terminal is the plain command line (TERM-47) and refusals say the text pack is missing, and the
-//! boot screen shows the wordmark without its logo. One test: the parts are the process's.
+//! boot screen shows the wordmark (alone, as with the parts: Toroidal draws no logo). One test: the parts are the
+//! process's.
 
 mod common;
 
@@ -12,7 +13,7 @@ use ferrite_ui::fb::FrameBuffer;
 #[test]
 fn no_parts_every_fallback() {
     assert_eq!(ferrite_sim::parts::none(), 0);
-    assert!(!ferrite_ui::logo::present() && !ferrite_app::text::present());
+    assert!(!ferrite_app::text::present());
     // Without its part predictive text offers no words; the short forms and quick messages stay (decision 345).
     assert!(!ferrite_app::words::present() && ferrite_app::words::count(b"43") == 0);
     assert!(!ferrite_app::words::quick(0).is_empty() && ferrite_app::words::short(b"thanks").is_some());
@@ -37,12 +38,12 @@ fn no_parts_every_fallback() {
     r.wait(400);
     let s = String::from_utf8_lossy(&r.sim.term_take()).to_string();
     assert!(s.contains("0 7 1 1 Theme"), "commands still answer: {s:?}");
-    // The boot screen: the wordmark, no logo (the logo's square is the background).
+    // The boot screen: the wordmark, nothing above it.
     let checks = [ferrite_ui::boot::Check { label: "MCU", value: "", state: ferrite_ui::boot::State::Ok }];
     let info = ferrite_ui::boot::BootInfo { version: "v0", callsign: None, line: None, owner: None, checks: &checks, note: None };
     let mut fb = FrameBuffer::new();
     ferrite_ui::boot::draw(&mut fb, &info);
     let bg = fb.at(2, 40);
-    assert!((64..176).all(|x| (28..140).all(|y| fb.at(x, y) == bg)), "no logo");
+    assert!((64..176).all(|x| (28..140).all(|y| fb.at(x, y) == bg)), "nothing above the wordmark");
     assert!((60..180).any(|x| (150..190).any(|y| fb.at(x, y) != bg)), "the wordmark");
 }

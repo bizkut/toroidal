@@ -6,7 +6,7 @@ FX.25 puts an ordinary AX.25 frame (flags, bit stuffing, FCS) in a Reed-Solomon 
 tag. A plain AX.25 receiver still decodes the frame; an FX.25 receiver also repairs up to 8, 16 or 32 wrong bytes
 (16, 32 or 64 check bytes). `no_std`, no allocation, integer only.
 
-Part of Ferrite's digital modes ([`digimodes/`](..)).
+Part of Toroidal's digital modes, built from Ferrite's ([`digimodes/`](..)).
 
 Status: **prototype, 0.1**. Interoperates with Dire Wolf both ways; not yet run on a radio.
 

@@ -58,7 +58,7 @@ def dump(path):
             for i, v in enumerate(m.group(3).split()):
                 b[base + i] = int(v, 16)
     if f:
-        return {"Ferrite dump": f}
+        return {"Toroidal dump": f}
     return {"datasheet timing": a, "alternative timing": b}
 
 

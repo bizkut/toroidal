@@ -206,19 +206,19 @@ def spi_map():
     writable = [tuple(addr(x) for x in part.split("..")) for part in w.split(",") if ".." in part]
     for r in regions:
         r["writable"] = any(a <= r["start"] and r["end"] <= b for a, b in writable)
-        r["owner"] = OWNER.get(r["name"], "Ferrite")
+        r["owner"] = OWNER.get(r["name"], "Toroidal")
     # the gaps: never written by Ferrite (stock's or empty); layout 3 leaves none
     out, at_ = [], 0
     for r in sorted(regions, key=lambda r: r["start"]):
         if r["start"] > at_:
-            out.append(dict(name="(unmapped)", start=at_, end=r["start"], size=r["start"] - at_, note="not used by Ferrite",
+            out.append(dict(name="(unmapped)", start=at_, end=r["start"], size=r["start"] - at_, note="not used by Toroidal",
                             writable=False, owner="untouched"))
         out.append(r)
         at_ = r["end"]
     if at_ < SPI_SIZE:
         out.append(dict(name="(unmapped)", start=at_, end=SPI_SIZE, size=SPI_SIZE - at_, note="", writable=False,
                         owner="untouched"))
-    ferrite = sum(r["size"] for r in out if r["writable"] and r["owner"] == "Ferrite")
+    ferrite = sum(r["size"] for r in out if r["writable"] and r["owner"] == "Toroidal")
     return dict(regions=out, size=SPI_SIZE, ferrite_bytes=ferrite,
                 writable_bytes=sum(r["size"] for r in out if r["writable"]))
 
@@ -270,8 +270,8 @@ def page(r):
     e = html.escape
     res = lambda ok: '<span class="ok">pass</span>' if ok else '<span class="bad">FAIL</span>'
     out = [f"<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
-           f"<title>Ferrite {e(b['version'])} {e(b['build'])} build report</title><style>{CSS}</style><main>",
-           f"<h1>Ferrite {e(b['version'])}, {e(b['build'])} build</h1>",
+           f"<title>Toroidal {e(b['version'])} {e(b['build'])} build report</title><style>{CSS}</style><main>",
+           f"<h1>Toroidal {e(b['version'])}, {e(b['build'])} build</h1>",
            f"<p class=sub>{'Official release build' if b.get('official') else 'Unofficial build'} · "
            f"commit <code>{e(b['commit'])}</code>{' (with uncommitted changes)' if b['dirty'] else ''} · "
            f"{e(b['date'])} · {e(b['rustc'])}</p>",
@@ -370,13 +370,13 @@ def page(r):
     out.append("</table></div>")
 
     out.append("<h2>SPI flash (4 MB)</h2>")
-    col = {"Ferrite": "--ferrite", "stock": "--stock", "factory": "--factory", "bootloader": "--boot", "free": "--freec",
+    col = {"Toroidal": "--ferrite", "stock": "--stock", "factory": "--factory", "bootloader": "--boot", "free": "--freec",
            "owner's stock firmware": "--stock", "untouched": "--free"}
     out.append(bar([(x["size"] / s["size"], col[x["owner"]], f"{x['name']} {kb(x['size'])}") for x in s["regions"]]))
     out.append("<div class=key>" + "".join(f"<span style='background:var({c})'></span>{n}" for n, c in
-               (("Ferrite", "--ferrite"), ("stock", "--stock"), ("factory", "--factory"), ("bootloader", "--boot"),
+               (("Toroidal", "--ferrite"), ("stock", "--stock"), ("factory", "--factory"), ("bootloader", "--boot"),
                 ("held free", "--freec"), ("not used", "--free"))) + "</div>")
-    out.append(f"<p class=sub>Ferrite may write {kb(s['writable_bytes'])} ({kb(s['ferrite_bytes'])} of it in its own records);"
+    out.append(f"<p class=sub>Toroidal may write {kb(s['writable_bytes'])} ({kb(s['ferrite_bytes'])} of it in its own records);"
                " the flash driver refuses everything else.</p>")
     out.append("<div class=wrap><table><tr><th>Region</th><th>Start</th><th>End</th><th class=n>Size</th><th>Owner</th><th>Writes</th><th>Note</th></tr>")
     for x in s["regions"]:

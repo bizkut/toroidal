@@ -585,7 +585,7 @@ def main():
 
 PAGE = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Ferrite Flash Map</title>
+<title>Toroidal Flash Map</title>
 <style>
 :root{color-scheme:light;--bg:#fcfcfb;--panel:#f3f2ef;--ink:#0b0b0b;--ink2:#52514e;--ink3:#8a8984;--line:#dcdbd6;
 --free:#e7e6e1;--accent:#2a78d6;
@@ -635,7 +635,7 @@ tbody tr{cursor:pointer}
 tbody tr:hover{background:var(--panel)}
 @media (max-width:600px){td.pc,th.pc{display:none}td.num,th.num{width:68px}}
 </style></head><body><main>
-<header><h1>Ferrite Flash Map</h1><div class="meta" id="meta"></div><button id="theme" type="button">Theme</button></header>
+<header><h1>Toroidal Flash Map</h1><div class="meta" id="meta"></div><button id="theme" type="button">Theme</button></header>
 <div class="bar" id="bar"></div><div class="barlbl" id="barlbl"></div>
 <div class="legend" id="legend"></div>
 <div class="crumbs" id="crumbs"></div>

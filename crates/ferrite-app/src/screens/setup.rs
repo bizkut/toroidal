@@ -41,7 +41,7 @@ enum Ask {
 /// The eight pages: heading, text, what they ask (SETUP-2).
 const PAGES: [(&str, crate::text::Txt, Ask); 8] = [
     (
-        "Welcome to Ferrite",
+        "Welcome to Toroidal",
         txt!("A few questions, one per page. Each has a default, so OK on every page gives a working radio. OK goes on, BACK goes back, # skips the rest (where you type, # changes the letters)."),
         Ask::Nothing,
     ),

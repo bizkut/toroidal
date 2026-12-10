@@ -72,6 +72,11 @@ static MODEL_TAG: [u8; 16] = *b"RT-950      \0\0\0\0";
 #[no_mangle]
 static MODEL_TAG_BOOT: [u8; 16] = *b"RT-950      \0\0\0\0";
 
+/// The mark the flashers know this firmware's images by (`tools/flash.py` FERRITE_MARK, and Ferrite Console's
+/// installer): an image format from Ferrite, kept as it is. The terminal says "Toroidal terminal" now, so the mark
+/// is its own constant, held in the image by [`main`].
+static IMAGE_MARK: [u8; 16] = *b"Ferrite terminal";
+
 /// Spare interrupt lines for the two interrupt executors: DMA2 channels 1 and 2 (channel 1 runs the screen
 /// light's dither, DISP-23.1, with its interrupts off: the hardware never raises the line).
 const IRQ_RADIO: u16 = 56;
@@ -225,6 +230,7 @@ pub static IDLE_LOW_US: AtomicU32 = AtomicU32::new(0);
 
 #[entry]
 fn main() -> ! {
+    core::hint::black_box(&IMAGE_MARK); // linked, so the flashers find the mark
     board::init();
     // SAFE-8.1: a restart after a fault or a hang is noted for the UI task; one too many in a row stops here.
     if !restart::at_start(hal::sys::reset_cause()) {

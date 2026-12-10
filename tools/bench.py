@@ -1960,7 +1960,7 @@ def rule_tests(session, runs):
             add(f"stock_tone_level@{name}",
                 [_chk("1000 Hz at 0x50A about 2.43 kHz (±5 %)", a is not None and abs(a / 2430 - 1) <= RULE_TOL["stock_tone"], _f(a, "{:.0f} Hz")),
                  _chk("2475 Hz at 0x50A about 4.30 kHz (±5 %)", q is not None and abs(q / 4300 - 1) <= RULE_TOL["stock_tone"], _f(q, "{:.0f} Hz"))],
-                f"{name}: stock's 0x50A: 1000 Hz {_f(a)} Hz, 2475 Hz {_f(q)} Hz (Ferrite's 0x43C levels not in the suite)")
+                f"{name}: stock's 0x50A: 1000 Hz {_f(a)} Hz, 2475 Hz {_f(q)} Hz (Toroidal's 0x43C levels not in the suite)")
         # TONE-1.1 (the generator's sub-tones), TONE-1.2 in part (one deviation; the byte isn't read back) and
         # TONE-20.1 (D023N goes out normal)
         hz = {t: m.get(f"ctcss.{t:.1f}.hz") for t in SUITE_SUBTONES}
@@ -2143,7 +2143,7 @@ def summary_page(session, sess_dir, runs, extras, meta):
     parts = []
     nflag = sum(sum(r[5] in ("CHANGED", "missing") for r in j.get("comparison", [])) for j in runs)
     notes = meta.get("warnings", []) + meta.get("restore_notes", [])
-    head = (f"<h1>Ferrite {'TX ' if runs or extras else ''}bench</h1><p class=sub>{e(session)} · build "
+    head = (f"<h1>Toroidal {'TX ' if runs or extras else ''}bench</h1><p class=sub>{e(session)} · build "
             f"{e(meta['build']['label'])} · {e(meta['source'])}"
             + (f" · commit {e(meta['commit'])}" if meta.get("commit") else "") + "</p>")
     if meta.get("decision"):
@@ -2258,7 +2258,7 @@ def summary_page(session, sess_dir, runs, extras, meta):
                  f"{' · image ' + e(b['image']) if b.get('image') else ''} · port {e(meta.get('port') or '–')} · "
                  f"slot {e(meta.get('slot', 'A'))} · results {e(sess_dir)}</p>")
     return (f"<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
-            f"<title>Ferrite bench</title><style>{CSS}</style></head><body><main>{''.join(parts)}</main></body></html>")
+            f"<title>Toroidal bench</title><style>{CSS}</style></head><body><main>{''.join(parts)}</main></body></html>")
 
 
 def all_ok(v):
@@ -2310,7 +2310,7 @@ def do_flash(cfg, a, image):
     r = subprocess.run([sys.executable, os.path.join(HERE, "flash.py"), cfg["port"], image, "--backup", cfg["backup"]])
     if r.returncode != 0:
         raise BenchError(f"flash.py failed ({r.returncode})")
-    say("waiting for Ferrite to boot ...")
+    say("waiting for Toroidal to boot ...")
     end = time.time() + 90
     while time.time() < end:
         time.sleep(3)

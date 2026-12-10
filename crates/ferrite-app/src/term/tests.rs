@@ -274,10 +274,10 @@ fn auto_starts_on_enter_with_the_banner() {
     assert_eq!(r.term.page(), Page::Splash);
     assert!(r.vt.asked_size, "asks the terminal's size (TERM-15)");
     let top = r.vt.line(0);
-    assert!(top.starts_with(" Ferrite 0.9.11") && top.contains("RT-950 Pro") && top.contains("cable 115200"), "{top}");
+    assert!(top.starts_with(" Toroidal 0.9.11") && top.contains("RT-950 Pro") && top.contains("cable 115200"), "{top}");
     assert!(top.ends_with("14:32"), "the clock at the far right: {top}");
     assert!(r.vt.rev[0].iter().all(|&v| v), "the top line is reverse video, full width");
-    assert!(r.vt.has("FERRITE 0.9.11 - free firmware for the RT-950 Pro"));
+    assert!(r.vt.has("TOROIDAL 0.9.11 - free firmware for the RT-950 Pro"));
     assert!(r.vt.has("Press Enter for the menu, ? for help"));
     assert!(r.vt.line(23).contains("Enter Menu"), "keys on the bottom line");
     // No ASCII art: nothing but the banner's three lines in the body.
@@ -304,7 +304,7 @@ fn cable_port_setting_decides() {
 #[test]
 fn main_menu_and_leaving() {
     let mut r = Rig::main();
-    assert!(r.vt.has("Ferrite terminal"));
+    assert!(r.vt.has("Toroidal terminal"));
     let n = r.store.count();
     assert!(r.vt.has(&std::format!("2  Channels      {n} used of 4000")), "{}", r.vt.text());
     assert!(r.vt.has("8  About"));
@@ -325,7 +325,7 @@ fn main_menu_and_leaving() {
     assert_eq!(r.term.page(), Page::Main);
     r.send(b"\x03");
     assert_eq!(r.term.page(), Page::Off);
-    assert!(r.vt.has("Ferrite terminal closed"));
+    assert!(r.vt.has("Toroidal terminal closed"));
     r.send(b"\r");
     assert_eq!(r.term.page(), Page::Splash);
 }
@@ -954,7 +954,7 @@ fn command_channels() {
     assert!(r.raw().contains("ch 300 \"Test\" 146.60000 offset=-0.60000 mode=NFM tone=100.0 power=mid zone=1 squelch=6 skip"), "{}", r.raw());
     r.send(b"\r");
     assert_eq!(r.term.con, Con::Off);
-    assert!(r.vt.has("Ferrite terminal"), "the page again");
+    assert!(r.vt.has("Toroidal terminal"), "the page again");
     r.cmd("ch 300 delete");
     assert!(r.store.by_num(299).is_none());
     // Clearing every channel needs their count typed.

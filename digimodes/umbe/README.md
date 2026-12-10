@@ -18,7 +18,7 @@ Three things to know first:
   played after it ends: `ferrite_core::dstar`), but its time and its sound there are not measured.
 
 Part of [udigimodes](../../README.md), digital-mode libraries for microcontrollers. Written for
-[Ferrite](../../README.md), free firmware for the Radtel RT-950 Pro handheld.
+[Toroidal](../../README.md), free firmware for the Radtel RT-950 Pro handheld built from Ferrite.
 
 Status: **prototype, 0.1**. Checked against mbelib itself on 35,711 frames; in the firmware, untried on a radio.
 

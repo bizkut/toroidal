@@ -1,5 +1,5 @@
 //! SPI parts (decision 335, UPD-20 – UPD-23): data the firmware keeps on the SPI flash instead of its own, installed
-//! from the `.ffw` update file with every update (the text pack, the terminal's page templates, the boot logo, predictive text's words).
+//! from the `.ffw` update file with every update (the text pack, the terminal's page templates, the boot logo's part (empty: Toroidal draws no logo), predictive text's words).
 //!
 //! Each part starts with a 32-byte header (little-endian):
 //!
@@ -10,7 +10,7 @@
 //!
 //! then its body. The firmware uses a part only when the header is its kind's, the build ID is its own
 //! ([`crate::BUILD`]) and the CRC holds ([`mount`], once at power-on); otherwise every user of it falls back (a
-//! short built-in message, the plain command line, the wordmark without its logo).
+//! short built-in message, the plain command line).
 //!
 //! Who reads the chip: the firmware sets [`set_reader`] once its store is made (reads straight from the W25Q, a
 //! program or erase suspended meanwhile); the simulator sets one over the part files it was given. With no reader,
@@ -35,7 +35,7 @@ pub struct Kind {
 
 /// The English text pack: layout 3's text region (64 KB at 0x090000).
 pub const TEXT: Kind = Kind { magic: *b"FTXT", file: "text-en.bin", slot: crate::layout::TEXT_PACK };
-/// The boot logo's two masks: the first 32 KB of layout 3's boot screens region.
+/// The boot logo's two masks (written empty: Toroidal draws no logo; kept for the `.ffw`'s parts): the first 32 KB of layout 3's boot screens region.
 pub const LOGO: Kind = Kind { magic: *b"FLGO", file: "logo.bin", slot: crate::layout::SCREENS.start..crate::layout::SCREENS.start + 0x8000 };
 /// The terminal's page templates (TERM-47): the next 32 KB of the boot screens region.
 pub const TERM: Kind = Kind { magic: *b"FVTP", file: "term-vt.bin", slot: crate::layout::SCREENS.start + 0x8000..crate::layout::SCREENS.start + 0x1_0000 };

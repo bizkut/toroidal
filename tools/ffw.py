@@ -499,7 +499,7 @@ def add_sig(path, minisig):
 def describe(m, signed):
     parts = ", ".join(f"{f['file'][4:]} {f['size']} B at 0x{f['addr']:06X}" for f in m["files"] if f["target"] == "spi")
     fw = next(f for f in m["files"] if f["target"] == "mcu")
-    return (f"Ferrite {m['version']} build {m['build']} ({m['kind']}, layout {m['layout']}), "
+    return (f"Toroidal {m['version']} build {m['build']} ({m['kind']}, layout {m['layout']}), "
             f"{'signed' if signed else 'UNSIGNED'}: firmware.btf {fw['size']} B; {parts or 'no SPI parts'}")
 
 

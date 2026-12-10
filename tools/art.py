@@ -1,4 +1,4 @@
-"""Shapes shared by the proofs and the firmware assets: the Ferrite logo and small UI icons.
+"""Shapes shared by the proofs and the firmware assets: small UI icons.
 
 Every shape is a function draw(d, n) that draws white on an n x n Pillow "L" image. mask() renders it
 at 8x and scales down, then quantises to 4 bits, which is what the firmware stores.
@@ -13,21 +13,6 @@ def mask(size, draw_fn):
     draw_fn(ImageDraw.Draw(big), size * 8)
     small = big.resize((size, size), Image.LANCZOS)
     return bytes((v * 15 + 127) // 255 for v in small.getdata())
-
-
-# Ferrite logo: a toroid core (ring) with 14 windings over 270 degrees, in a 120-unit box.
-# Same geometry as docs/img/ferrite-logo.svg. Ring and windings are separate masks (two colours).
-def toroid_ring(d, n):
-    k = n / 120
-    d.ellipse([22 * k, 22 * k, 98 * k, 98 * k], outline=255, width=int(16 * k))
-
-
-def toroid_wind(d, n):
-    k = n / 120
-    for i in range(14):
-        a = math.radians(-225 + i * 270 / 13)
-        d.line([((60 + 24 * math.cos(a)) * k, (60 + 24 * math.sin(a)) * k),
-                ((60 + 52 * math.cos(a)) * k, (60 + 52 * math.sin(a)) * k)], fill=255, width=max(1, int(5 * k)))
 
 
 def check(d, n):

@@ -9,7 +9,7 @@ or alphanumeric. It also encodes messages, for transmitting and for tests. It is
 uses integers only.
 
 Part of [udigimodes](../../README.md), digital-mode libraries for microcontrollers. Written for
-[Ferrite](../../README.md), free firmware for the Radtel RT-950 Pro handheld. The radio's BK4829
+[Toroidal](../../README.md), free firmware for the Radtel RT-950 Pro handheld built from Ferrite. The radio's BK4829
 has 1200 and 2400 baud FSK packet modes but no 512 baud and no POCSAG batch framing, so the receiver is software.
 [`Decoder`](src/decode.rs) also takes codewords directly, from any source that already has them.
 
@@ -88,7 +88,7 @@ For each rate, from discriminator audio, in integers:
 
 The first rate to lock owns the decoder. If it drops, another locked rate takes over at its next batch.
 
-Discriminator audio is needed: a speaker output's high-pass and de-emphasis distort 512-baud bits. Ferrite's
+Discriminator audio is needed: a speaker output's high-pass and de-emphasis distort 512-baud bits. Toroidal's
 discriminator mode provides it.
 
 ## Testing

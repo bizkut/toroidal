@@ -1,30 +1,22 @@
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/logo/ferrite-lockup-dark.svg">
-    <img alt="Ferrite" src="assets/logo/ferrite-lockup-light.svg" width="420">
-  </picture>
-</p>
+# Toroidal
 
-<p align="center"><a href="https://discord.gg/fYygBVD2Kx"><img alt="Discord: chat with us" src="https://img.shields.io/badge/Discord-chat%20with%20us-5865F2?logo=discord&logoColor=white"></a> <a href="https://buymeacoffee.com/infamy"><img alt="Buy me a coffee" src="https://img.shields.io/badge/Buy%20me%20a%20coffee-FFDD00?logo=buymeacoffee&logoColor=black"></a></p>
+**Toroidal is an unofficial build made from [Ferrite](https://github.com/FerriteFW/ferrite), the free firmware for the Radtel RT-950 Pro. It is not supported by the Ferrite project:** please don't take Toroidal's bugs or questions to Ferrite's issues or Discord. Ferrite's own releases are at [FerriteFW/ferrite](https://github.com/FerriteFW/ferrite); its names and logo are for those releases ([TRADEMARKS.md](TRADEMARKS.md)).
 
 <p align="center"><b>Free firmware for the Radtel RT-950 Pro</b>, source public.</p>
-<p align="center"><a href="https://www.radtels.com/products/radtel-rt-950-pro-27mhz-tx-rx-10w-walkie-talkie-am-fm-usb-lsb-cw-receive-gps-aprs-wireless-bluetooth-phone-programming-noaa-two-way-radio?ref=FERRITEFW&variant=44669996794064">Get the RT-950 Pro from Radtel</a> · <a href="https://discord.gg/fYygBVD2Kx">Discord</a></p>
 
-> **Status: 0.9, the first public release.** Ferrite runs every day on our own radios, transmit included. Expect
-> rough edges, and keep your backup.
+> **Status: follows Ferrite 0.9.** Expect rough edges, and keep your backup.
 
-## Start here: use Ferrite on your radio
+## Start here: use Toroidal on your radio
 
-1. **Get Ferrite Console**, the companion app, from its [Releases page](https://github.com/FerriteFW/console/releases): the macOS `.dmg`, the Linux `.AppImage` or the Windows portable `.exe`.
-2. **Connect the radio** with its programming cable.
-3. **Open Install.** Console backs up the whole radio first and won't go on until you've saved that file. Then it installs Ferrite.
-4. **Read the user guide** for first-run setup, the keys and every feature.
+1. **Build it** ([DEVELOPING.md](DEVELOPING.md)): `tools/mkbtf.sh tx` writes `target/ferrite-tx.ffw`, the update file.
+2. **Get Ferrite Console**, the companion app, from its [Releases page](https://github.com/FerriteFW/console/releases): the macOS `.dmg`, the Linux `.AppImage` or the Windows portable `.exe`.
+3. **Connect the radio** with its programming cable.
+4. **Install the update file** with Console (Install › Advanced). Console backs up the whole radio first and won't go on until you've saved that file. Or over the cable: `tools/flash.py` (DEVELOPING.md).
+5. **Read Ferrite's user guide** for first-run setup, the keys and every feature: Toroidal works the same way.
 
 Going back to stock: Console's Back to stock page puts your backup and the stock firmware back.
 
-Help: the [Ferrite Discord](https://discord.gg/fYygBVD2Kx). Bugs: [GitHub issues](https://github.com/FerriteFW/ferrite/issues) (see CONTRIBUTING.md for what to send).
-
-Donations aren't expected, and Ferrite stays free either way. If you want to [buy a coffee](https://buymeacoffee.com/infamy) anyway, thank you.
+Bugs and questions about Toroidal: [this repository's issues](https://github.com/bizkut/toroidal/issues).
 
 ## What it does
 
@@ -35,17 +27,11 @@ Donations aren't expected, and Ferrite stays free either way. If you want to [bu
 - FM broadcast on any slot, HF receive (AM, SSB and CW), weather alerts (US and Canada), GPS.
 - Battery: the processor slows down when nothing needs it (idle current about 19 mA, down from 64).
 
-## Releases
+## Update files
 
-Each release is one update file, `ferrite-VERSION.ffw`: the firmware and its data, signed. Console checks the signature before installing anything.
+A build is one update file, `.ffw`: the firmware and its data. Your own builds are unsigned: install them with Console's Install › Advanced or `tools/flash.py --dev-unsigned`. About on the radio says "Unofficial", as it should.
 
-Releases also carry the build report (`build-report.html`: tests, flash and memory use), `SHA256SUMS` and its signature. To check by hand:
-
-```sh
-minisign -Vm SHA256SUMS -P RWQbhRdY9EcsW+Has6GdiIJMPCVPZltho1Lv4lkOpBYls0fxgxZ6Tvai
-```
-
-Ferrite's public key (ID `5B2C47F45817851B`) is also in [`minisign.pub`](minisign.pub).
+Ferrite's official releases are signed with Ferrite's public key (ID `5B2C47F45817851B`, in [`minisign.pub`](minisign.pub)); Toroidal builds are not.
 
 ## Safety
 
@@ -59,12 +45,12 @@ Building, testing, the code's layout and how to put your own build on a radio: [
 
 ## Contributing
 
-Issues are what help most: bugs, ideas, design suggestions and fixes. We'd rather have an issue than an AI-generated pull request: [CONTRIBUTING.md](CONTRIBUTING.md).
+A fix of general use belongs in Ferrite too: offer it to the Ferrite project as an issue there ([CONTRIBUTING.md](CONTRIBUTING.md)).
 
 ## Licence
 
-[PolyForm Noncommercial 1.0.0](LICENSE.md): free for any noncommercial use. Selling Ferrite, shipping it on radios for sale or selling a service built on it needs a commercial licence. Copyright 2026 Alex Harvey.
+[PolyForm Noncommercial 1.0.0](LICENSE.md): free for any noncommercial use. Selling it, shipping it on radios for sale or selling a service built on it needs a commercial licence. Copyright 2026 Alex Harvey.
 
 The firmware includes others' work under their own licences (Rust crates, fonts): [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md).
 
-The names "Ferrite", "Ferrite Console" and "Ferrite Pocket" and the logo are for FerriteFW's own releases: a changed build takes another name ([TRADEMARKS.md](TRADEMARKS.md)).
+The names "Ferrite", "Ferrite Console" and "Ferrite Pocket" and the logo are for FerriteFW's own releases: this changed build takes the name Toroidal and leaves the logo off ([TRADEMARKS.md](TRADEMARKS.md)).

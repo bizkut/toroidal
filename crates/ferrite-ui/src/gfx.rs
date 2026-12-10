@@ -414,8 +414,8 @@ pub trait Gfx: Panel {
         self.text4(x, baseline, s, f, fg, bg)
     }
 
-    /// m1 in c1 over bg, then optionally m2 in c2 over that (the logo is a ring mask plus a windings mask, the
-    /// same size). Masks decode a row at a time, plain or run-length encoded, straight into the panel.
+    /// m1 in c1 over bg, then optionally m2 in c2 over that (two masks the same size). Masks decode a row at a time,
+    /// plain or run-length encoded, straight into the panel.
     fn mask4(&mut self, x: i32, y: i32, m1: &'static Mask4, c1: u16, m2: Option<(&'static Mask4, u16)>, bg: u16) {
         if let Some(r) = self.rec() {
             return r.mask(x, y, m1, c1, m2, bg); // DISP-29
@@ -527,8 +527,8 @@ mod tests {
         let d: [u32; 7] = core::array::from_fn(|i| b"146.520"[i] as u32);
         text_like_reference(b"146.520", &d, &DIG_46, 1);
         text_like_reference(b"146.520", &d, &DIG_28, 5);
-        let wm: [u32; 7] = core::array::from_fn(|i| b"FERRITE"[i] as u32);
-        text_like_reference(b"FERRITE", &wm, &WORD_40, 30);
+        let wm: [u32; 8] = core::array::from_fn(|i| b"TOROIDAL"[i] as u32);
+        text_like_reference(b"TOROIDAL", &wm, &WORD_40, 30);
         // past the characters that keep their place: same pixels, decoded from the top
         let long = [b'8'; RLE_CHARS + 3];
         let lc = [b'8' as u32; RLE_CHARS + 3];
@@ -595,7 +595,7 @@ mod tests {
         assert_eq!(text4_width(b"1", &DIG_46), text4_width(b"8", &DIG_46), "digits not tabular");
         fb.text4(-30, 10, b"146.520", &DIG_46, TEXT, BG); // off the left and top edges
         fb.text4(200, 330, b"146.520", &DIG_46, TEXT, BG); // off the right and bottom edges
-        fb.text4_aligned(120, 160, Align::Center, b"FERRITE", &WORD_40, TEXT, BG);
+        fb.text4_aligned(120, 160, Align::Center, b"TOROIDAL", &WORD_40, TEXT, BG);
         let (mut l, mut r) = (W, 0);
         let top = 160 - WORD_40.ascent as i32;
         for py in top..top + WORD_40.line_h as i32 {
@@ -611,20 +611,20 @@ mod tests {
     #[test]
     fn mask_layers() {
         let mut fb = FrameBuffer::new();
-        fb.mask4(10, 10, &LOGO112_RING, SUB, Some((&LOGO112_WIND, BLUE)), BG);
+        fb.mask4(10, 10, &TEST112_GPS, SUB, Some((&TEST112_CROSS, BLUE)), BG);
         for y in 0..112 {
             for x in 0..112 {
                 let k = (y * 112 + x) as usize;
-                let want = blend(blend(BG, SUB, nib(&LOGO112_RING_RAW, k)), BLUE, nib(&LOGO112_WIND_RAW, k));
+                let want = blend(blend(BG, SUB, nib(&TEST112_GPS_RAW, k)), BLUE, nib(&TEST112_CROSS_RAW, k));
                 assert_eq!(fb.at(10 + x, 10 + y), want);
             }
         }
-        fb.mask4(W - 10, H - 10, &LOGO112_RING, SUB, None, BG); // mostly off screen: clipped
+        fb.mask4(W - 10, H - 10, &TEST112_GPS, SUB, None, BG); // mostly off screen: clipped
         // off the top-left: the rows and columns that show are the right ones
-        fb.mask4(-50, -60, &LOGO112_RING, SUB, None, BG);
+        fb.mask4(-50, -60, &TEST112_GPS, SUB, None, BG);
         for (sx, sy) in [(0, 0), (30, 20), (61, 51)] {
             let k = ((sy + 60) * 112 + sx + 50) as usize;
-            assert_eq!(fb.at(sx, sy), blend(BG, SUB, nib(&LOGO112_RING_RAW, k)));
+            assert_eq!(fb.at(sx, sy), blend(BG, SUB, nib(&TEST112_GPS_RAW, k)));
         }
         fb.mask4(100, 100, &ICON_LOCK, TEXT, None, BG); // a plain (not run-length) mask
         assert_eq!(fb.at(100 + 7, 100 + 10), blend(BG, TEXT, nib(ICON_LOCK.bits, 10 * 14 + 7)));
@@ -632,7 +632,7 @@ mod tests {
 
     #[test]
     fn rle_masks_decode_to_the_originals() {
-        for (m, raw) in [(&LOGO112_RING, &LOGO112_RING_RAW[..]), (&LOGO112_WIND, &LOGO112_WIND_RAW[..])] {
+        for (m, raw) in [(&TEST112_GPS, &TEST112_GPS_RAW[..]), (&TEST112_CROSS, &TEST112_CROSS_RAW[..])] {
             assert!(m.rle && m.bits.len() * 2 < raw.len(), "compressed");
             let mut rows = MaskRows::new(m);
             let mut px = [0u8; 112];
@@ -693,8 +693,8 @@ mod tests {
         fb.fill(-5, -3, 10, 8, 0x1111);
         assert_eq!((fb.at(4, 4), fb.at(5, 4), fb.at(4, 5)), (0x1111, 0, 0));
         assert_eq!(fb.writes.iter().filter(|&&w| w > 0).count(), 25);
-        fb.mask4(-200, 10, &LOGO112_RING, 0xFFFF, None, 0);
-        fb.mask4(10, 400, &LOGO112_RING, 0xFFFF, None, 0);
+        fb.mask4(-200, 10, &TEST112_GPS, 0xFFFF, None, 0);
+        fb.mask4(10, 400, &TEST112_GPS, 0xFFFF, None, 0);
         assert_eq!(fb.writes.iter().filter(|&&w| w > 0).count(), 25, "masks off the panel draw nothing");
         fb.line(20, 40, 10, 35, 0x2222);
         fb.line(30, 50, 30, 40, 0x2222);

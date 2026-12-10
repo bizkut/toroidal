@@ -1415,12 +1415,13 @@ fn contact_names_in_rows() {
     assert!(d.contact_of(b"VE3JLH").is_none());
 }
 
-/// SELF-10: About names the licence and the copyright holder.
+/// SELF-10: About names the licence and the copyright holder, and says what this build is (Toroidal, from Ferrite).
 #[test]
 fn about_names_the_licence() {
     let n = crate::screens::info::note_text(crate::screens::info::Page::About, crate::screens::info::def(crate::screens::info::Page::About).note);
     let n = n.as_str();
     assert!(n.contains("Copyright 2026 Alex Harvey") && n.contains("PolyForm Noncommercial 1.0.0"), "{n}");
+    assert!(n.starts_with("Toroidal: built from Ferrite, not supported by Ferrite."), "the credit TRADEMARKS.md asks for: {n}");
 }
 
 /// MENU-33, MENU-6.1 (decisions 256, 259): no row says only "setting comes next": Background job, Scan target and the

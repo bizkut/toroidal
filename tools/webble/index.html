@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Ferrite Bluetooth</title>
+<title>Toroidal Bluetooth</title>
 <!--
   Ferrite over Bluetooth: the link protocol (manual chapter 29, Appendix G) on the BT513's FFE0/FFE1 transparent
   UART, from Chrome's Web Bluetooth. Self-contained, no build step.
@@ -128,7 +128,7 @@ dialog { border: 1px solid var(--line); border-radius: 8px; background: var(--pa
 </head>
 <body>
 <main>
-  <h1>Ferrite over Bluetooth <small>link protocol on the BT513 (FFE0/FFE1), Chrome Web Bluetooth</small></h1>
+  <h1>Toroidal over Bluetooth <small>link protocol on the BT513 (FFE0/FFE1), Chrome Web Bluetooth</small></h1>
 
   <section>
     <h2>Connection</h2>
@@ -1096,7 +1096,7 @@ if (typeof module !== "undefined") module.exports = Ferrite;
   $("ua").textContent = navigator.userAgent;
   function linkText() {
     const m = link ? link.meter.summary() : null;
-    const L = [`Ferrite BLE link test ${new Date().toISOString()}`, `Browser: ${navigator.userAgent}`];
+    const L = [`Toroidal BLE link test ${new Date().toISOString()}`, `Browser: ${navigator.userAgent}`];
     L.push(`Radio: ${info ? `${info.version}, ${info.build}${info.bench ? " (bench)" : ""}` : "not connected"}${fake ? `, fake (MTU ${transport ? transport.mtu : "?"})` : ""}`);
     if (m) {
       L.push(`Notifications: ${m.count} (${m.bytes} B), largest ${m.largest} B -> MTU ${m.mtuText}`);

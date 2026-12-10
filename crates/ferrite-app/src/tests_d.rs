@@ -734,10 +734,10 @@ fn owner_card_from_setup_to_boot() {
     assert!(count_px(&fb, 22, 34, |c| c != BG) > 100, "the card's first line");
     assert!(count_px(&fb, 40, 72, |c| c != BG) > 500, "the callsign, large");
     t.tap(Key::Hash);
-    assert!(!t.app.settings().boot_card, "# resets to the logo");
+    assert!(!t.app.settings().boot_card, "# resets to the wordmark screen");
     let fb = draw(t.app.settings());
-    assert_eq!(count_px(&fb, 22, 34, |c| c != BG), 0, "the logo screen: nothing at the top");
-    assert!(count_px(&fb, 40, 120, |c| c != BG) > 2000, "the logo");
+    assert_eq!(count_px(&fb, 22, 140, |c| c != BG), 0, "the wordmark screen: nothing above the wordmark");
+    assert!(count_px(&fb, 150, 196, |c| c != BG) > 1000, "the wordmark");
 }
 
 /// D13: the owner card is user data. Fields as long as Settings holds, in characters the fonts lack, stay in
@@ -775,7 +775,7 @@ fn owner_card_clips_and_yields_to_a_failure() {
     assert!(count_px(&fb, 80, 96, |c| c != BG) > 100, "the unknown characters drew as '?'");
     let fail = [Check { label: "MCU", value: "", state: State::Fail }];
     boot::draw(&mut fb, &BootInfo { version: "v0.1.0", callsign: s.boot_callsign(), line: s.boot_line(), owner: s.boot_owner(), checks: &fail, note: None });
-    assert_eq!(count_px(&fb, 22, 34, |c| c != BG), 0, "a failure: the logo screen, not the card");
+    assert_eq!(count_px(&fb, 22, 34, |c| c != BG), 0, "a failure: the wordmark screen, not the card");
 }
 
 /// PIN-4: 0 9 3 3 Change PIN asks for the old PIN, then the new one twice (a mismatch starts the new one again);

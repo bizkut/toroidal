@@ -352,8 +352,9 @@ pub(crate) fn def(p: Page) -> PageDef {
         Page::About => PageDef {
             title: "About",
             rows: &ABOUT,
-            // SELF-10: the licence and the copyright holder, with the update hint.
-            note: Note::Fixed("Copyright 2026 Alex Harvey. Free for any noncommercial use: PolyForm Noncommercial 1.0.0. To update, hold PF1 + PF2 while switching on."),
+            // SELF-10: the licence and the copyright holder, with the update hint; first, what this build is (the
+            // row above says "Unofficial"): Toroidal, built from Ferrite and not supported by its project (TRADEMARKS.md).
+            note: Note::Fixed("Toroidal: built from Ferrite, not supported by Ferrite. Copyright 2026 Alex Harvey. PolyForm Noncommercial 1.0.0. Update: PF1 + PF2 at power-on"),
             hints: &[(ARROWS_LR, "System"), ("BACK", "Back")], // HELP-1: the page ▶ goes to
         },
         Page::System => PageDef {
@@ -384,7 +385,7 @@ pub(crate) fn def(p: Page) -> PageDef {
         Page::Calibration => PageDef {
             title: "Calibrate",
             rows: &CALIBRATION,
-            note: Note::Txt(txt!("Read only: Ferrite never writes the factory calibration. A failed check locks transmit on every band.")),
+            note: Note::Txt(txt!("Read only: Toroidal never writes the factory calibration. A failed check locks transmit on every band.")),
             hints: &BACK_ONLY,
         },
         Page::AdvSquelch => PageDef {

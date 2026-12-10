@@ -11,4 +11,4 @@ Slow-scan television for microcontrollers: `no_std`, no allocation, f32.
 - **Tests:** every mode through the encoder and back, clean, noisy, with a 300 ppm clock error, and forced.
   `cargo test -p usstv --test roundtrip pictures -- --ignored` writes decoded pictures to `target/sstv/`.
 
-RAM: about 5 KB for the decoder. Part of Ferrite (`digimodes/`); same licence.
+RAM: about 5 KB for the decoder. Part of Toroidal (`digimodes/`), built from Ferrite; same licence.

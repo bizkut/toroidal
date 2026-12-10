@@ -1,8 +1,8 @@
-# Developing Ferrite
+# Developing Toroidal
 
-For people who want to build Ferrite, change it or read the code. Using it on a radio: [README.md](README.md).
+For people who want to build Toroidal, change it or read the code. Using it on a radio: [README.md](README.md).
 
-Ferrite is Rust on [Embassy](https://embassy.dev), for the AT32F403A in the RT-950 Pro.
+Toroidal is built from [Ferrite](https://github.com/FerriteFW/ferrite): Rust on [Embassy](https://embassy.dev), for the AT32F403A in the RT-950 Pro. Crate, folder and file names keep Ferrite's (`ferrite-core`, `target/ferrite-tx.ffw`, `FERRITE_*` variables), and so do the formats Ferrite Console reads.
 
 ## Set up
 
@@ -55,7 +55,7 @@ tools/mkbtf.sh reader      # target/ferrite-reader.btf: the read-only backup rea
 - `mkbtf.sh` builds, checks what must sit in fast flash (`tools/slowcheck.py`), packs the image for the stock bootloader and the `.ffw` update file.
 - Install your build with Ferrite Console (Install › Advanced, or Firmware Update), or over the cable: `.venv/bin/python tools/flash.py PORT target/ferrite-tx.ffw --backup backup.bin --dev-unsigned` (it refuses without a whole-chip backup).
 - Your own builds aren't signed: Console takes them with "Allow unsigned files" ticked, `flash.py` with `--dev-unsigned`.
-- Your own builds say "Unofficial" on About (and Console says "Unofficial firmware"): only the release workflow sets `FERRITE_OFFICIAL=1` (SELF-5.1). Changed something? Send it back ([CONTRIBUTING.md](CONTRIBUTING.md)); a build you share needs its own name ([TRADEMARKS.md](TRADEMARKS.md)).
+- Your own builds say "Unofficial" on About (and Console says "Unofficial firmware"): only Ferrite's release workflow sets `FERRITE_OFFICIAL=1` (SELF-5.1). A fix of general use: offer it to Ferrite too ([CONTRIBUTING.md](CONTRIBUTING.md)).
 - Flash the `.ffw`, not the bare `.btf`: the `.btf` leaves out the text and other parts kept in SPI flash.
 
 ## Before a commit
@@ -86,7 +86,7 @@ CI on Forgejo (`.forgejo/workflows/release.yml`) runs all of these on a release,
 | [`reader/`](reader) | The read-only backup reader |
 | [`sim/`](sim), [`sim-web/`](sim-web) | The radio on the PC, with the firmware's own code |
 | [`tools/`](tools) | Packing and flashing, the size and fast-flash checks, the UI and bench test runners |
-| [`assets/`](assets), [`fonts/`](fonts) | The logo and the fonts (OFL, licences beside them) |
+| [`assets/`](assets), [`fonts/`](fonts) | Predictive text's word list and the fonts (OFL, licences beside them) |
 
 ## Tasks
 
@@ -98,7 +98,7 @@ Each piece of hardware has one owning task. Others send it commands; owners anno
 | DSP | interrupt | The decoders, audio in (ADC1) and out (DAC1) |
 | Radio | interrupt | Both BK4829s, the SI4732, the RF path pins, the PA drive |
 | UI | thread | The display and what the keys mean; runs the APRS and decoder sides too |
-| Storage | thread | SPI flash (writes only inside Ferrite's own ranges) |
+| Storage | thread | SPI flash (writes only inside Toroidal's own ranges) |
 | Link | thread | The cable and Bluetooth: the link protocol, the terminal, KISS |
 | GPS | thread | The GPS module, position and time |
 
@@ -107,7 +107,7 @@ Each piece of hardware has one owning task. Others send it commands; owners anno
 - **Fast and slow flash.** Code that runs per sample or per pixel, or from interrupt context, must sit in the zero-wait part of flash (`firmware/memory.x`). `tools/slowcheck.py` fails the build if it doesn't.
 - **Generics are copied into every caller.** A generic with a real body is a thin shim over one non-generic function.
 - **Never write** calibration (SPI 0x00F000-0x00FFFF), the update area (0x300000 and up) or the MCU's option bytes.
-- **The spec is the manual** ([FerriteFW/docs](https://github.com/FerriteFW/docs)). A behaviour change is a numbered rule there, with a test naming it.
+- **The spec is Ferrite's manual** ([FerriteFW/docs](https://github.com/FerriteFW/docs)). A behaviour change is a numbered rule there, with a test naming it.
 
 ## Licence
 

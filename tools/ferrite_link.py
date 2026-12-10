@@ -1709,7 +1709,7 @@ def run(link, a):
         return audio(link, float(a.args[0]) if a.args else 10.0, a.args[1] if len(a.args) > 1 else "rx-audio.wav")
     elif a.cmd == "reboot":
         link.ok(REBOOT)  # LINK-24: answered, then the radio saves, goes quiet and resets into the bootloader
-        print("restarting: the bootloader listens about 200 ms (run flash.py now, or it starts Ferrite again)")
+        print("restarting: the bootloader listens about 200 ms (run flash.py now, or it starts the firmware again)")
     else:
         sys.exit(f"unknown command {a.cmd}; see --help")
     return 0

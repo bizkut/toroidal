@@ -10,9 +10,9 @@ tests and for a transmitter. It is `no_std`, allocates nothing, and uses integer
 It does not turn voice frames into speech: they are AMBE, and that is a vocoder's work.
 
 Part of [udigimodes](../../README.md), digital-mode libraries for microcontrollers. Written for
-[Ferrite](../../README.md), free firmware for the Radtel RT-950 Pro handheld.
+[Toroidal](../../README.md), free firmware for the Radtel RT-950 Pro handheld built from Ferrite.
 
-Status: **prototype, 0.1**. Measured on one real recording and synthetic signals. In Ferrite's firmware behind the
+Status: **prototype, 0.1**. Measured on one real recording and synthetic signals. In Toroidal's firmware behind the
 D-STAR screen (MENU 0 3 9), built and checked in the simulator; not yet run on a radio.
 
 ## At a glance
@@ -20,7 +20,7 @@ D-STAR screen (MENU 0 3 9), built and checked in the simulator; not yet run on a
 | | udstar `Receiver` |
 | --- | --- |
 | RAM | **228 B** |
-| Audio | 19200 to 48000 samples/s (Ferrite's decoders: 24000, 5 samples a bit) |
+| Audio | 19200 to 48000 samples/s (the firmware's decoders: 24000, 5 samples a bit) |
 | Polarity | both, automatically |
 | Header | corrects any two wrong bits of 660, and a burst of 12 |
 | Joining part-way | after two data syncs (0.42 to 0.84 s); the header from its copy in the data |

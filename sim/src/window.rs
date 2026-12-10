@@ -129,7 +129,7 @@ pub fn run(scale: usize, bus_mbps: Option<f64>, owner_card: bool, term_tcp: Opti
     let sizes: Vec<(usize, usize)> = (1..=MAX_SCALE).map(Face::size).collect();
     let (mut ww, mut wh) = sim.size();
     let opts = WindowOptions { resize: true, scale_mode: ScaleMode::Center, ..WindowOptions::default() };
-    let mut win = Window::new("Ferrite sim", ww, wh, opts).expect("open window");
+    let mut win = Window::new("Toroidal sim", ww, wh, opts).expect("open window");
     // Input is polled every ~2 ms so a quick trackpad tap (down and up inside one 16 ms frame) is never missed;
     // the window is redrawn at 60 Hz.
     win.set_target_fps(0);
@@ -226,7 +226,7 @@ pub fn run(scale: usize, bus_mbps: Option<f64>, owner_card: bool, term_tcp: Opti
         };
         let bus = bus_mbps.map(|m| format!(" ≈ {:.1} ms", sim.last_px() as f64 * 2.0 / (m * 1e6) * 1e3)).unwrap_or_default();
         let title = format!(
-            "Ferrite sim · {}{bus}{}{}",
+            "Toroidal sim · {}{bus}{}{}",
             sim.status(),
             if show_flash { " · F2" } else { "" },
             if overlay { " · F3 mock-up" } else { "" }

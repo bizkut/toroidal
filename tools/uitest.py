@@ -571,7 +571,7 @@ def run(a, port, sim, tests, sess_dir=None, log=say):
     version, _ = fl.text(info)
     commit = a.commit or host_commit()
     vlog = log if a.verbose else (lambda *_: None)  # quiet by default: the header lines are --verbose detail
-    vlog(f"radio: Ferrite {version}, build {build}{' (simulator)' if sim else ''}; host commit {commit}")
+    vlog(f"radio: Toroidal {version}, build {build}{' (simulator)' if sim else ''}; host commit {commit}")
     state = State(r)
     state.base_nd = state.nondefault()
     vlog(f"snapshot: {len(state.paths)} settings, slots {' | '.join(state.slots)}")
@@ -674,10 +674,10 @@ def ui_section(summary, link_prefix=""):
 def page_html(summary):
     sys.path.insert(0, HERE)
     css = bench_css()
-    head = (f"<h1>Ferrite UI tests</h1><p class=sub>{html.escape(summary['label'])} · {html.escape(summary['started'])} · "
+    head = (f"<h1>Toroidal UI tests</h1><p class=sub>{html.escape(summary['label'])} · {html.escape(summary['started'])} · "
             f"{html.escape(summary['port'])}</p>")
     return (f"<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
-            f"<title>Ferrite UI tests</title><style>{css}</style></head><body><main>{head}{ui_section(summary)}</main></body></html>")
+            f"<title>Toroidal UI tests</title><style>{css}</style></head><body><main>{head}{ui_section(summary)}</main></body></html>")
 
 
 def bench_css():

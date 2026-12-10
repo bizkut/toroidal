@@ -100,7 +100,7 @@ def gps_nmea_off_and_on(t):
     finally:
         t1 = time.time()
         t.cmd("gps nmea on")
-    t.check(log.wait(re.escape("gps: > " + SET_NORMAL), t1, 5), "nmea on: Ferrite's set", log.since(t1)[-5:])
+    t.check(log.wait(re.escape("gps: > " + SET_NORMAL), t1, 5), "nmea on: Toroidal's set", log.since(t1)[-5:])
     c = log.wait(COUNTS, t1 + 5.5, 12)
     t.check(c and int(re.search(COUNTS, c[1]).group(1)) > 0, "the counts come back", c)
 

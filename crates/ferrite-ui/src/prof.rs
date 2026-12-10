@@ -9,7 +9,7 @@ pub const REC: usize = 0;
 pub const BIG: usize = 1;
 /// Text in the other fonts.
 pub const TEXT: usize = 2;
-/// Masks (the logo, icons).
+/// Masks (icons).
 pub const MASK: usize = 3;
 /// A new screen's background (DISP-29's cover).
 pub const COVER: usize = 4;

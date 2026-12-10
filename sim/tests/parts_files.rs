@@ -1,5 +1,5 @@
 //! UPD-21 – UPD-23 (decision 335): the simulator reading its SPI parts from part files, as the radio reads them from
-//! its SPI flash (`--parts DIR`): the screens, the terminal and the boot logo are what they are with the parts
+//! its SPI flash (`--parts DIR`): the screens and the terminal are what they are with the parts
 //! built in. A part for another build, or a damaged one, is not used. One test: the parts are the process's.
 
 mod common;
@@ -22,7 +22,7 @@ fn plain(s: &[u8]) -> String {
 }
 
 /// UPD-21, UPD-22, UPD-23: parts from files, checked by build ID and CRC; then a menu note, the terminal's pages
-/// and help, and the logo come from them.
+/// and help come from them.
 #[test]
 fn parts_from_files_are_used_and_checked() {
     let dir = std::env::temp_dir().join(format!("ferrite-parts-{}", std::process::id()));
@@ -57,7 +57,6 @@ fn parts_from_files_are_used_and_checked() {
 
     // The simulator with the files: every part good.
     assert_eq!(ferrite_sim::parts::load(&dir), 0b1111);
-    assert!(ferrite_ui::logo::present());
     // Predictive text's words from their part (decision 345).
     assert!(ferrite_app::words::present() && ferrite_app::words::count(b"43") > 0);
     let mut r = Radio::new();

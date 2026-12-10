@@ -19,7 +19,7 @@ fn meter_px(dbm: i16) -> i32 {
 pub fn draw(lcd: &mut impl Panel, live: &Live) {
     lcd.fill(0, 0, 240, 320, BG);
     // Status bar (its icons come with the look review's layout)
-    lcd.text4(8, 15, b"Ferrite", &UI_12B, SUB, BG);
+    lcd.text4(8, 15, b"Toroidal", &UI_12B, SUB, BG);
     lcd.fill(0, 20, 240, 1, LINE);
     // Hint bar
     lcd.fill(0, 300, 240, 1, LINE);

@@ -7,7 +7,7 @@ copy: packets borrow from the frame, so the parser needs no buffer and no static
 nothing, and uses integers only.
 
 Part of [udigimodes](../../README.md), digital-mode libraries for microcontrollers. Written for
-[Ferrite](../../README.md), free firmware for the Radtel RT-950 Pro handheld. It covers what
+[Toroidal](../../README.md), free firmware for the Radtel RT-950 Pro handheld built from Ferrite. It covers what
 that firmware needs: a heard list with symbols, positions, distance and bearing; messages with acks; beacons;
 KISS over cable and Bluetooth.
 

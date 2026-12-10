@@ -15,7 +15,7 @@ Every call comes out as its symbols and, decoded, its fields:
 It is `no_std`, allocates nothing, and uses integers only.
 
 Part of [udigimodes](../../README.md), digital-mode libraries for microcontrollers. Written for
-[Ferrite](../../README.md), free firmware for the Radtel RT-950 Pro handheld. The radio's BK4829
+[Toroidal](../../README.md), free firmware for the Radtel RT-950 Pro handheld built from Ferrite. The radio's BK4829
 has FFSK modems at 1200/1800 and 1200/2400 Hz, but none at DSC's 1300/2100, so the receiver is software. It
 shares [uafsk](../uafsk)'s FSK front end.
 

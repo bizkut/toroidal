@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Ferrite Link Test</title>
+<title>Toroidal Link Test</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/css/xterm.min.css">
 <script src="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/lib/xterm.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.10.0/lib/addon-fit.min.js"></script>
@@ -48,7 +48,7 @@ input.wide { flex: 1; min-width: 180px; font-family: ui-monospace, monospace; }
 </head>
 <body>
 <main>
-  <h1>Ferrite link test <small>Bluetooth (BT513) or cable, VT100 terminal</small></h1>
+  <h1>Toroidal link test <small>Bluetooth (BT513) or cable, VT100 terminal</small></h1>
 
   <section>
     <h2>Connection</h2>
@@ -93,7 +93,7 @@ input.wide { flex: 1; min-width: 180px; font-family: ui-monospace, monospace; }
         <select id="ctleol"><option value="">no ending</option><option value="\r\n">CR LF</option><option value="\r">CR</option></select>
         <button id="ctlsend" disabled>Send</button>
       </div>
-      <p class="warn">For the bench only: AT+BAUD? should read 115200, the rate stock and Ferrite run (LINK-25). Ferrite never changes the module's rate; AT+BAUD=N would leave the radio's Bluetooth silent until it is set back to 115200.</p>
+      <p class="warn">For the bench only: AT+BAUD? should read 115200, the rate stock and Toroidal run (LINK-25). Toroidal never changes the module's rate; AT+BAUD=N would leave the radio's Bluetooth silent until it is set back to 115200.</p>
     </section>
     <section>
       <h2>Log</h2>
@@ -132,7 +132,7 @@ term.loadAddon(fit);
 term.open($('term'));
 fit.fit();
 window.addEventListener('resize', () => fit.fit());
-term.writeln('Ferrite link test. Connect, then type: the terminal speaks VT100 to the radio.');
+term.writeln('Toroidal link test. Connect, then type: the terminal speaks VT100 to the radio.');
 
 function log(msg, cls) {
   const t = new Date().toLocaleTimeString();

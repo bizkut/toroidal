@@ -1,6 +1,6 @@
-# Ferrite's UI rules
+# Toroidal's UI rules
 
-Ferrite aims to be an opinionated radio that's easy to use: one good way to do each thing, the common tasks in the fewest presses. These rules keep work from different people feeling like one radio. The manual is the spec; this page is the short version for anyone changing a screen on the radio.
+Toroidal keeps Ferrite's aim: an opinionated radio that's easy to use, one good way to do each thing, the common tasks in the fewest presses. These rules keep work from different people feeling like one radio. Ferrite's manual is the spec; this page is the short version for anyone changing a screen on the radio.
 
 ## Hard rules
 

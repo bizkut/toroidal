@@ -2,8 +2,8 @@
 
     python3 tools/mkassets.py          (needs Pillow with FreeType; output is committed)
 
-Sources: fonts/*.ttf (OFL, licences beside them) and the shapes in tools/art.py (the logo is the same toroid as
-assets/logo). Carried over from the rt950pro workspace's fw/tools/mkassets.py, Rust output only.
+Sources: fonts/*.ttf (OFL, licences beside them) and the shapes in tools/art.py. Carried over from the rt950pro
+workspace's fw/tools/mkassets.py, Rust output only.
 """
 import os
 import sys
@@ -29,7 +29,7 @@ TEXT = ASCII + "\u00b7\u00b0\u00b1"  # the middle dot separates values ("VFO · 
 NAME = "".join(sorted(set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 -./_#+&()'!")))
 NAME_GPS = NAME + '"\u00b0'
 DIG = " -.0123456789"  # frequencies
-WORDMARK = " EFIRT"
+WORDMARK = " ADILORT"
 
 # Characters the font files lack, drawn from tools/art.py at the font's cap height, centred in its advance; only
 # in the fonts named (they cost flash in every font they are in). ★ marks a zone's priority channel (decision 157).
@@ -45,7 +45,7 @@ def add_drawn(f):
         f.glyphs[ch] = (adv, (adv - cap) // 2, -cap, art.mask(cap, shape), cap, cap)
 
 
-# Font and logo data goes to its own section, which the firmware's linker script places after all code and
+# Font and mask data goes to its own section, which the firmware's linker script places after all code and
 # other constants (firmware/memory.x): code stays in the fast first 256 KB as the image grows.
 SLOW = ".slow_rodata"
 
@@ -60,13 +60,14 @@ FONT_LIST = [  # name, file, px, chars, tabular, use
     ("dig_28", NUM, 28, DIG, True, "active slot last digits"),
     ("dig_26", NUM, 26, DIG, True, "watched slot frequency"),
     ("dig_17", NUM, 17, DIG, True, "watched slot last digits"),
-    ("word_40", WORD, 40, WORDMARK, False, "FERRITE wordmark, boot screen"),
+    ("word_40", WORD, 40, WORDMARK, False, "TOROIDAL wordmark, boot screen"),
 ]
-# The big fonts, run-length encoded (as the logo; font4.rs decodes a glyph's rows in turn): 6.2 KB smaller. The 12
+# The big fonts, run-length encoded (font4.rs decodes a glyph's rows in turn): 6.2 KB smaller. The 12
 # and 15 px fonts stay plain: their glyphs are mostly literal pixels and would grow (size review, Oct 20, 2026).
 RLE_FONTS = ("name_26", "name_22", "dig_46", "dig_28", "word_40")
 MASK_LIST = [  # name, size, shape, run-length encoded
-    ("logo112_ring", 112, art.toroid_ring, True), ("logo112_wind", 112, art.toroid_wind, True),
+    # two run-length masks for the drawing kit's tests only (layered and run-length masks; in no image)
+    ("test112_gps", 112, art.gps, True), ("test112_cross", 112, art.cross, True),
     ("icon_lock", 14, art.lock, False), ("icon_gps", 12, art.gps, False), ("icon_bt", 11, art.bt, False),
 ]
 
@@ -128,8 +129,8 @@ def main():
         up = name.upper()
         raw = bytes(a[i] << 4 | (a[i + 1] if i + 1 < len(a) else 0) for i in range(0, len(a), 2))
         data = rle(a, size, size) if packed_rle else raw
-        # The logo's masks are an SPI part on the radio (decision 335; ferrite-ui logo.rs): host builds only here.
-        host = ['#[cfg(not(target_os = "none"))]'] if name.startswith("logo") else []
+        # The test masks are in test builds only.
+        host = ['#[cfg(test)]'] if name.startswith("test") else []
         rs += rust_bytes(f"{up}_BITS", data, host or [f'#[cfg_attr(target_os = "none", link_section = "{SLOW}")]'])
         rs += host
         rs.append(f"pub static {up}: Mask4 = Mask4 {{ w: {size}, h: {size}, rle: {str(packed_rle).lower()}, "
