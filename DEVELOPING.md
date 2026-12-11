@@ -63,11 +63,12 @@ rigctl -m 2 -r 127.0.0.1:4532 f            # a quick check
 ```sh
 just setup                 # or: python3 -m venv .venv && .venv/bin/pip install -r tools/requirements.txt
 tools/mkbtf.sh tx          # target/ferrite-tx.ffw (and .btf): the user build
-tools/mkbtf.sh tx-bench    # target/ferrite-txbench.ffw: plus bench commands, Dry TX on at power-on
+tools/mkbtf.sh             # target/ferrite.ffw: the receive-only build
 tools/mkbtf.sh reader      # target/ferrite-reader.btf: the read-only backup reader Console loads
 ```
 
 - `mkbtf.sh` builds, checks what must sit in fast flash (`tools/slowcheck.py`), packs the image for the stock bootloader and the `.ffw` update file.
+- Toroidal builds no bench images (`tools/mkbtf.sh tx-bench`, `cargo fw-bringup`): with the bench commands and this fork's additions they are past the 948 KB image limit (ferrite#523), so they don't link. Their lint still runs (below, and in CI).
 - Install your build with Ferrite Console (Install › Advanced, or Firmware Update), or over the cable: `.venv/bin/python tools/flash.py PORT target/ferrite-tx.ffw --backup backup.bin --dev-unsigned` (it refuses without a whole-chip backup).
 - Your own builds aren't signed: Console takes them with "Allow unsigned files" ticked, `flash.py` with `--dev-unsigned`.
 - Your own builds say "Unofficial" on About (and Console says "Unofficial firmware"): only Ferrite's release workflow sets `FERRITE_OFFICIAL=1` (SELF-5.1). A fix of general use: offer it to Ferrite too ([CONTRIBUTING.md](CONTRIBUTING.md)).
