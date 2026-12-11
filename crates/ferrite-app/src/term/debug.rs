@@ -101,7 +101,7 @@ pub enum Kind {
     #[cfg(feature = "bench")]
     /// `bk swap [A|B|C|off]`: slots received on the other band's chip (TERM-29.4).
     Swap(Option<u8>),
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "bench-extra")]
     /// `synthfsk ...`: 4FSK from the keyed chip's tone generator (TERM-45).
     SynthFsk(ferrite_core::synthfsk::Cfg),
     #[cfg(feature = "bench")]
@@ -113,7 +113,7 @@ pub enum Kind {
     #[cfg(feature = "bench")]
     /// `meter [on|off]`: the receive level meter (TERM-44).
     Meter(Option<bool>),
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "bench-extra")]
     /// `fsk ...`: the BK4829's FSK modem test (TERM-43).
     Fsk(ferrite_core::fskbench::Ask),
 }
@@ -217,7 +217,7 @@ impl Job {
             Kind::Hold(set) => DebugReq::Hold(set),
             #[cfg(feature = "bench")]
             Kind::Swap(set) => DebugReq::Swap(set),
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "bench-extra")]
             Kind::SynthFsk(c) => DebugReq::SynthFsk(c),
             #[cfg(feature = "bench")]
             Kind::Pin { which, mode } => DebugReq::Pin { which, mode },
@@ -225,7 +225,7 @@ impl Job {
             Kind::Dac { hz, level } => DebugReq::Dac { hz, level },
             #[cfg(feature = "bench")]
             Kind::Meter(set) => DebugReq::Meter(set),
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "bench-extra")]
             Kind::Fsk(a) => DebugReq::Fsk(a),
         })
     }
@@ -233,7 +233,7 @@ impl Job {
     /// How long to wait for the answer: TERM-45's run blocks the Radio task for its length.
     fn answer_ms(&self) -> u32 {
         match self.kind {
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "bench-extra")]
             Kind::SynthFsk(c) => ANSWER_MS + c.ms as u32,
             _ => ANSWER_MS,
         }
@@ -495,7 +495,7 @@ impl Job {
                 self.st = St::Over;
                 Step::Line
             }
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "bench-extra")]
             (Kind::SynthFsk(c), DebugAns::SynthFsk(r)) => {
                 put!(out, "  synthfsk {}: {} steps at {} a symbol; gain write {}.{} us avg, {}.{} max; {} late (worst {} us); carrier word {}",
                     if c.cal { "cal" } else { "4fsk" }, r.steps, c.sub, r.write_avg_x10 / 10, r.write_avg_x10 % 10, r.write_max_x10 / 10, r.write_max_x10 % 10, r.late, r.late_max_us, r.freq_word);
@@ -589,7 +589,7 @@ impl Job {
                 self.line += 1;
                 Step::Line
             }
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "bench-extra")]
             (Kind::Fsk(_), DebugAns::Fsk(r)) => {
                 fsk_line(&r, self.line, out);
                 let last = match r.cfg {
@@ -778,7 +778,7 @@ impl Job {
 }
 
 /// TERM-43: line `k` of `fsk`'s answer: the run, then (receiving) the counts and the last frame's bytes in two rows.
-#[cfg(feature = "bench")]
+#[cfg(feature = "bench-extra")]
 fn fsk_line(r: &ferrite_core::fskbench::Report, k: u8, out: &mut Line) {
     let Some(c) = r.cfg else {
         out.push(b"  fsk: off (fsk rx SPEED or fsk tx SPEED N starts it)");
@@ -826,7 +826,7 @@ fn fsk_line(r: &ferrite_core::fskbench::Report, k: u8, out: &mut Line) {
 }
 
 /// TERM-43: the framing words a run was started with, those not the bench frame's ([`ferrite_core::fskbench::Opts`]).
-#[cfg(feature = "bench")]
+#[cfg(feature = "bench-extra")]
 fn opts_words(o: &ferrite_core::fskbench::Opts, out: &mut Line) {
     use ferrite_core::fskbench::{Opts, BASE_FSK};
     let d = Opts::FRAME;
@@ -856,7 +856,7 @@ fn opts_words(o: &ferrite_core::fskbench::Opts, out: &mut Line) {
 }
 
 /// TERM-43: a speed as typed (`2400`, `ffsk1800`, `acars`).
-#[cfg(feature = "bench")]
+#[cfg(feature = "bench-extra")]
 fn speed_word(sp: ferrite_core::fskbench::Speed, out: &mut Line) {
     use ferrite_core::fskbench::Mode;
     match sp.mode {

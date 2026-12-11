@@ -1,5 +1,5 @@
 //! Writes the SPI parts (decision 335, UPD-20) for a firmware build: the text pack, the boot logo, the terminal's
-//! templates and predictive text's words, each with its header (and the airline table, decision 495, with its own) (`ferrite_core::part`), and `parts.json` naming each part's place and maximum
+//! templates, predictive text's words and the channel-name fonts (ferrite#463), each with its header (and the airline table, decision 495, with its own) (`ferrite_core::part`), and `parts.json` naming each part's place and maximum
 //! size, for `tools/ffw.py` to pack into the `.ffw`.
 //!
 //!     cargo run -q -p ferrite-sim --bin ferrite-mkparts -- --build ID OUT_DIR

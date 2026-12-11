@@ -258,7 +258,9 @@ impl RawOut {
         RawOut { pack: p, q: [(blank, 0); RAW_QUEUE], head: 0, n: 0, seq: 0 }
     }
 
-    /// A chunk of decoder samples in; the blocks made queued, and as many as fit sent.
+    /// A chunk of decoder samples in; the blocks made queued, and as many as fit sent. In a frame of its own
+    /// (ferrite#471): inlined, its wire buffer sat in the task's poll frame on every block.
+    #[inline(never)]
     fn chunk(&mut self, x: &[i16]) {
         let (q, head, n) = (&mut self.q, &mut self.head, &mut self.n);
         for &s in x {
@@ -331,6 +333,19 @@ pub fn meter_reset(on: bool) {
         let r = m.get();
         m.set(if on { ferrite_core::rxmeter::FRESH.report } else { ferrite_core::rxmeter::Report { on: false, ..r } });
     });
+}
+
+/// TERM-44: a capture half through the meter, in a frame of its own (ferrite#471: inlined, the meter's report
+/// copies sat in the DSP task's poll frame on every block).
+#[cfg(feature = "bench")]
+#[inline(never)]
+fn meter_half(m: &mut ferrite_core::rxmeter::Meter, base: usize) {
+    for s in &audio::ADC_BUF[base..base + BLOCK_IN] {
+        if m.push(s.load(Relaxed)) {
+            let r = m.report;
+            METER.lock(|c| c.set(r));
+        }
+    }
 }
 
 /// TERM-44: the meter's last report.
@@ -660,12 +675,7 @@ pub async fn task() {
                 }
                 #[cfg(feature = "bench")]
                 if let Some(m) = &mut meter {
-                    for s in &audio::ADC_BUF[base..base + BLOCK_IN] {
-                        if m.push(s.load(Relaxed)) {
-                            let r = m.report;
-                            METER.lock(|c| c.set(r));
-                        }
-                    }
+                    meter_half(m, base);
                 }
                 if clips != 0 {
                     AUDIO_CLIPS.fetch_add(clips, Relaxed);
@@ -730,7 +740,7 @@ pub async fn task() {
                 if capturing {
                     audio::capture_stop();
                 }
-                let whole = play_sstv(send).await;
+                let whole = OwnFrame(play_sstv(send)).await; // ferrite#471: its locals off this frame
                 if capturing {
                     clock::for_audio().await;
                     adc::init();
@@ -744,7 +754,7 @@ pub async fn task() {
                 if capturing {
                     audio::capture_stop();
                 }
-                play(&frame).await;
+                OwnFrame(play(&frame)).await; // ferrite#471: the burst's encoding off this frame
                 // PWR-26.9.1: a digipeater's copy comes back before the squelch's open reaches here (Alex, Nov 4,
                 // clear: the speaker broke squelch on the echo, nothing framed): capture now, whatever the squelch.
                 if running == DecoderKind::Afsk {
@@ -782,6 +792,20 @@ pub async fn task() {
             }
             None => voice = None,
         }
+    }
+}
+
+/// ferrite#471 (as the UI task's SBAR-23 wrapper): a future polled from a function never inlined, so its locals (a
+/// burst's encoding, a picture's rows) live in that frame while it plays, not in the task's poll frame on every block
+/// of audio. Here, not shared with the UI task's, so it stays in the zero-wait flash with this task (memory.x).
+struct OwnFrame<F>(F);
+
+impl<F: core::future::Future> core::future::Future for OwnFrame<F> {
+    type Output = F::Output;
+    #[inline(never)]
+    fn poll(self: core::pin::Pin<&mut Self>, cx: &mut core::task::Context<'_>) -> core::task::Poll<F::Output> {
+        // SAFETY: a plain projection to the only field, which is never moved out of the pinned wrapper.
+        unsafe { self.map_unchecked_mut(|s| &mut s.0) }.poll(cx)
     }
 }
 

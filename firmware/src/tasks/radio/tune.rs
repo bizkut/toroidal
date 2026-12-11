@@ -378,7 +378,7 @@ impl Radio {
             }
         };
         // TERM-43: the FSK modem test reads its FIFO every tick (8 words fill in 53 ms at 2400 baud).
-        #[cfg(feature = "bench")]
+        #[cfg(feature = "bench-extra")]
         let xb = xb || self.fsk.is_some();
         // APRS-56.5: the APRS slot's squelch read every tick (10 ms), not every poll (50 ms): a packet's flags may last
         // only 100 ms

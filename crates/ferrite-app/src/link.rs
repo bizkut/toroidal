@@ -1,6 +1,6 @@
 //! The link protocol's radio side (manual chapter 29, LINK-1 – LINK-11, Appendix "Link protocol v1"): one
 //! session per port, next to the App like the terminal ([`crate::term`]), so it reads and writes through the
-//! same paths (channel writes queued for the Storage task, zones and presets through [`crate::data::Op`]).
+//! same paths (channel writes queued for the store writer, zones and presets through [`crate::data::Op`]).
 //! The wire format is `ferrite_core::link`.
 //!
 //! The caller feeds the port's bytes while [`Session::ready`], and polls: a whole frame is handled when the

@@ -54,6 +54,8 @@ pub enum TextFor {
     ReplyTo,
 }
 
+crate::screens::shared::mix_variants!(TextFor { ChannelName, Channel(n), SaveName, Zone(z), Preset(n), Callsign, PowerOn, DtmfName(n), GridFixed, GridWaypoint, Capcode, Clock, AprsPath, ContactCall, ContactName, ReplyTo });
+
 /// What a text takes: any text, a channel name (the name set, CHAN-31), capitals and digits (a callsign, a grid
 /// square), digits only, or a path (capitals and digits with # typing the comma between entries).
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -212,20 +214,38 @@ pub(crate) fn open(app: &mut App, to: TextFor, store: &impl ChannelStore) {
 /// The characters key d types in a mode (4: a channel name's symbols, CHAN-31; 5-7 the capitals of an APRS
 /// callsign, the station callsign and a grid square).
 pub(crate) fn legend(mode: u8, d: u8) -> &'static [u8] {
-    [UPPER, LOWER, DIGITS, SYMBOLS, NAME_SYMBOLS, APRS_CALL, STATION_CALL, GRID][mode as usize % 8][d as usize % 10]
+    LEGENDS[mode as usize % 8][d as usize % 10]
+}
+
+/// The layouts [`legend`] reads: one table in flash, not the eight copied to the stack on every call. Slow flash:
+/// a key press reads it.
+#[cfg_attr(target_os = "none", link_section = ".slow_rodata")]
+static LEGENDS: [[&[u8]; 10]; 8] = [UPPER, LOWER, DIGITS, SYMBOLS, NAME_SYMBOLS, APRS_CALL, STATION_CALL, GRID];
+
+/// Multi-tap's step (KEY-12), shared by every text entry (this screen, Compose, setup's callsign and owner card):
+/// the first letter of a key's `set` from index `from` on (wrapping round) that `map` takes, as `map` gives it
+/// (a case, or None to skip it), and its index. The digit at the end of every set is always taken.
+#[inline(never)]
+pub(crate) fn letter(set: &[u8], from: usize, map: &dyn Fn(u8) -> Option<u8>) -> (u8, u8) {
+    for k in 0..set.len() {
+        let i = (from + k) % set.len();
+        if let Some(c) = map(set[i]) {
+            return (i as u8, c);
+        }
+    }
+    (0, set[0])
 }
 
 /// One digit key into a text: a new character, or the next one on the same key within [`TAP_MS`]. Returns
-/// the (last, at) pair to remember. Shared with setup's callsign page.
+/// the (last, at) pair to remember.
 pub(crate) fn tap(b: &mut Buf<16>, max: usize, mode: u8, d: u8, last: u8, at: u32, now: u32) -> (u8, u32) {
     let keys = legend(mode, d);
     let again = last == d + 1 && now.wrapping_sub(at) < TAP_MS && !b.is_empty() && keys.len() > 1;
     if again {
         let cur = b.as_bytes()[b.len() - 1];
-        let i = keys.iter().position(|&c| c == cur).map_or(0, |i| (i + 1) % keys.len());
-        let mut t = Buf::<16>::from(&b.as_bytes()[..b.len() - 1]);
-        t.push(&keys[i..i + 1]);
-        *b = t;
+        let (_, c) = letter(keys, keys.iter().position(|&c| c == cur).map_or(0, |i| i + 1), &Some);
+        delete(b);
+        b.push(&[c]);
     } else if b.len() < max {
         b.push(&keys[..1]);
     }
@@ -308,7 +328,7 @@ impl View for Text {
 
     fn render(self, app: &mut App, lcd: &mut impl Panel, _: &Cx<impl ChannelStore>) {
         let t = app.text;
-        if app.dirty(R_TOP, Mix::new().any(&self.to).h(&t).h(&self.mode).h(&self.tail).get()) {
+        if app.dirty(R_TOP, Mix::new().h(&self.to).h(&t).h(&self.mode).h(&self.tail).get()) {
             w::field(lcd, 8, 224, 24, 41, 37, self.to.label().as_bytes(), const { &w::st(&UI_12B, TEXT, BG, Align::Left) });
             field_box(lcd, 8, 44, 224, 30, b"", t.as_bytes(), true, self.tail == 0);
             if self.tail > 0 {
@@ -324,7 +344,7 @@ impl View for Text {
                 w::tag(lcd, 232, 78, MODES[self.mode as usize % 4].as_bytes(), BLUE, BG);
             });
         }
-        if app.dirty(R_HELP, Mix::new().h(&self.mode).any(&self.to).get()) {
+        if app.dirty(R_HELP, Mix::new().h(&self.mode).h(&self.to).get()) {
             let m = self.keys();
             let (star, hash_): (&[u8], &[u8]) = if self.to.kind() == Kind::Digits {
                 (b"", b"")
@@ -483,6 +503,20 @@ mod tests {
             assert_eq!(t.keys(), 3);
             assert!(legend(t.keys(), 4).contains(&b'@'));
         }
+    }
+
+    /// KEY-12 (ferrite#466): multi-tap's shared step goes round a key's letters from where it is told, skips what
+    /// the map refuses and gives the letter as mapped.
+    #[test]
+    fn letter_goes_round_and_skips() {
+        assert_eq!(letter(b"abc2", 0, &Some), (0, b'a'));
+        assert_eq!(letter(b"abc2", 4, &Some), (0, b'a'), "past the digit: the first again");
+        assert_eq!(letter(b"abc2", 3, &|c| Some(c.to_ascii_uppercase())), (3, b'2'));
+        let call = |c: u8| (c.is_ascii_alphanumeric() || c == b'-').then_some(c);
+        assert_eq!(letter(b".,?!'/-@:+1", 0, &call), (6, b'-'));
+        assert_eq!(letter(b".,?!'/-@:+1", 7, &call), (10, b'1'));
+        assert_eq!(letter(b".,?!'/-@:+1", 11, &call), (6, b'-'));
+        assert_eq!(letter(b" 0", 0, &call), (1, b'0'));
     }
 
     /// APRS-37, APRS-26, APRS-57.1: an APRS callsign (a contact's, auto reply's pattern) or path types capitals,

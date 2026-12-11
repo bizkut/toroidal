@@ -42,7 +42,7 @@ pub fn name(lcd: &mut dyn Panel, s: &[u8], f: &'static Font4, x: i32, baseline: 
     let mut at = RleAt::default();
     let mut line = [0u16; W as usize];
     for row in y0..y1 {
-        text_row(&mut line[..w], &IDENT, s, f, x, x0, baseline, row, &mut at);
+        text_row(&mut line[..w], &IDENT, s, f, x, x0, baseline, row, &mut at, None);
         let ddy = (cy0 - row).max(row - cy1).max(0);
         for (i, px) in line[..w].iter_mut().enumerate() {
             let mut c = n.bg;

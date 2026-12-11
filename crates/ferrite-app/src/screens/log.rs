@@ -28,6 +28,8 @@ pub struct Log {
     pub detail: bool,
 }
 
+crate::screens::shared::mix_fields!(Log { cur, filter, detail });
+
 impl Log {
     pub fn new() -> Self {
         Log { cur: Cursor::default(), filter: 0, detail: false }
@@ -333,7 +335,7 @@ fn detail(app: &mut App, lcd: &mut impl Panel, e: &Event, i: u16, cx: &Cx<impl C
     clock_text(cx.dev.clock_min, e.ago_s, &mut time);
     age_text(e.ago_s, &mut age);
     let top = Row2 { tag: e.src.name().as_bytes(), title: t.as_bytes(), big: e.src == Src::Aprs, right: time.as_bytes(), sub: e.src_text(), tag_w: 58, ..Row2::default() };
-    if app.dirty(R_TOP, Mix::new().any(&top).get()) {
+    if app.dirty(R_TOP, Mix::new().h(&top).get()) {
         row2(lcd, 22, &top, w::Cue::default());
     }
     let mut rows: [(&str, Buf<40>); 7] = Default::default();

@@ -7,7 +7,8 @@
 //! - [`scratch`]: changing a record that is already written rewrites its 4 KB sector through one scratch
 //!   sector, so a power cut leaves the old sector or the new one.
 //! - [`store`]: [`FlashStore`], the UI's [`ferrite_app::chan::ChannelStore`] and [`ferrite_app::data::Data`]
-//!   on top, the 2-second save timer, and on the radio the queue the Storage task works through.
+//!   on top, the 2-second save timer, and on the radio the queue the main loop works through
+//!   between polls of the tasks (SAFE-8.6).
 //!
 //! Everything goes through the [`Nor`] trait: the radio's W25Q and the simulator's [`sim::SimFlash`] (which can
 //! cut the power at any byte). Programs and erases only start an operation; the store waits for it with
@@ -60,13 +61,23 @@ pub trait Nor {
     fn start_erase(&mut self, addr: u32) -> Result;
     /// A program or erase is still running.
     fn busy(&mut self) -> Result<bool>;
-    /// Waits a little while the chip is busy: a timer on the radio, so the other tasks run.
-    async fn pause();
+    /// Waits a little while the chip is busy. On the radio the store's writes run in the main loop between polls
+    /// of the tasks, and this polls them for 1 ms (SAFE-8.6), so the other tasks run.
+    fn pause();
+    /// The same for the restore, which stays a future.
+    async fn pause_async();
 }
 
-/// Runs a store future to its end without an executor: the simulator and the tests, where the simulated flash
-/// is never busy, so nothing waits. Not for the radio, whose flash futures wait on timers.
-pub fn block<F: Future>(f: F) -> F::Output {
+/// What a store write returns, as it is: the writes were futures until ferrite#477 (SAFE-8.6) and the simulator's
+/// and the tests' calls still say where a write runs at once. Nothing waits there (the simulated flash is never
+/// busy).
+pub fn block<T>(v: T) -> T {
+    v
+}
+
+/// Runs a future to its end without an executor: the restore ([`restore`], still async) in the restorer, whose
+/// chip waits busy-wait, and the tests.
+pub fn block_on<F: Future>(f: F) -> F::Output {
     fn clone(_: *const ()) -> RawWaker {
         RawWaker::new(core::ptr::null(), &VTABLE)
     }
@@ -205,7 +216,7 @@ mod tests {
     #[test]
     fn block_polls_until_ready() {
         let mut n = 0;
-        let v = super::block(core::future::poll_fn(|cx| {
+        let v = super::block_on(core::future::poll_fn(|cx| {
             n += 1;
             let w = cx.waker().clone(); // a timer keeps its own copy
             w.wake_by_ref();

@@ -1,14 +1,14 @@
 //! # Ferrite
 //!
 //! Free firmware (source public) for the Radtel RT-950 Pro. This is the start-up and the wiring: the safe state
-//! before anything else, the vector table, three executors, and the six tasks (`tasks`), each the only owner of its hardware.
+//! before anything else, the vector table, three executors, and the tasks (`tasks`), each the only owner of its hardware.
 //!
 //! | Executor | Priority | Tasks |
 //! | --- | --- | --- |
 //! | interrupt, IRQ 59 | 5 (highest of the three) | input sampler |
 //! | interrupt, IRQ 57 | 6 | DSP |
 //! | interrupt, IRQ 56 | 7 | Radio |
-//! | thread (WFE when idle) | lowest | UI, Link, Storage, GPS |
+//! | thread (WFE when idle) | lowest | UI, Link, GPS; between polls, the store's writes (SAFE-8.6) |
 //!
 //! Above them: UART receive (3) and the time driver (4). Any fault, stray interrupt or panic ends in
 //! `board::fault`: interrupts off, safe state, red LED, stop.
@@ -31,7 +31,7 @@ mod sat;
 mod store;
 mod tasks;
 
-use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering::Relaxed};
 use cortex_m_rt::{entry, exception, ExceptionFrame};
 use embassy_executor::{raw, InterruptExecutor, Spawner};
 use hal::irq::Irq;
@@ -252,27 +252,64 @@ fn main() -> ! {
     unsafe { cortex_m::interrupt::enable() };
     run_thread_executor(|s| {
         s.spawn(tasks::ui::task().unwrap());
-        s.spawn(tasks::storage::task().unwrap());
+        s.spawn(ticker().unwrap());
         s.spawn(tasks::link::task().unwrap());
         s.spawn(tasks::gps::task().unwrap());
     })
 }
 
-/// Embassy's thread-mode executor with idle accounting: poll the ready tasks, then sleep until the next event,
-/// with interrupts masked (WFE still wakes on them: SEVONPEND) so the time measured is purely asleep.
+/// Embassy's thread-mode executor with idle accounting: poll the ready tasks, run one piece of the store's work
+/// (SAFE-8.6), then sleep until the next event when there was none, with interrupts masked (WFE still wakes on
+/// them: SEVONPEND) so the time measured is purely asleep.
 fn run_thread_executor(init: impl FnOnce(Spawner)) -> ! {
     // embassy-executor's cortex-m pender treats this context as the thread executor: it signals with SEV.
     const THREAD_CONTEXT: *mut () = usize::MAX as *mut ();
     let executor: &'static raw::Executor =
         cortex_m::singleton!(: raw::Executor = raw::Executor::new(THREAD_CONTEXT)).unwrap();
     init(executor.spawner());
+    THREAD_EXECUTOR.store(executor as *const raw::Executor as *mut raw::Executor, Relaxed);
     // SAFE-8 (decision 364): the watchdog from here, fed after every poll; SAFE-8.1's count cleared after a minute.
     hal::wdt::start();
-    let mut settled = false;
     loop {
+        ferrite_core::threadloop::turn(&mut Main(executor), |_| store_work());
+    }
+}
+
+/// The store's work, between two polls (SAFE-8.6); its flash waits poll the tasks from inside ([`thread_pause`]).
+/// Its own time counts as the thread executor's (SELF-9.4), less the nested polls and sleeps (counted by them).
+#[inline(never)]
+fn store_work() -> bool {
+    let c0 = hal::time::cycles();
+    let p0 = PAUSE_CYCLES.load(Relaxed);
+    let worked = store::work();
+    let own = hal::time::cycles().wrapping_sub(c0).wrapping_sub(PAUSE_CYCLES.load(Relaxed).wrapping_sub(p0));
+    THREAD_CYCLES.fetch_add(own, Relaxed);
+    worked
+}
+
+static THREAD_EXECUTOR: AtomicPtr<raw::Executor> = AtomicPtr::new(core::ptr::null_mut());
+static SETTLED: AtomicBool = AtomicBool::new(false);
+/// SAFE-8.6: the thread executor is polling now (the runtime belt against a poll inside a poll).
+static IN_POLL: AtomicBool = AtomicBool::new(false);
+/// The 1 ms timer of the store's wait has fired.
+static TICKED: AtomicBool = AtomicBool::new(false);
+/// Cycles spent inside the store's waits (their polls and sleeps), so the store's own time can be told apart.
+static PAUSE_CYCLES: AtomicU32 = AtomicU32::new(0);
+
+/// The main loop's parts (`ferrite_core::threadloop`, host-tested there).
+struct Main(&'static raw::Executor);
+
+impl ferrite_core::threadloop::Thread for Main {
+    /// One poll of the thread executor's ready tasks, with what follows every poll, nested in a store wait or not.
+    #[inline(never)]
+    fn poll(&mut self) {
         let c0 = hal::time::cycles();
-        // SAFETY: polled only here and never re-entered (the pender only sets the event register).
-        unsafe { executor.poll() };
+        IN_POLL.store(true, Relaxed);
+        // SAFETY: polled only from the main loop and from the store's waits, which the main loop runs between polls:
+        // never from inside a poll (SAFE-8.6: stackcheck's call-graph check at build time, IN_POLL at run time; the
+        // pender only sets the event register).
+        unsafe { self.0.poll() };
+        IN_POLL.store(false, Relaxed);
         restart::mark_task(ferrite_core::hangmark::task::NONE, 0); // SAFE-8.4: between polls
         THREAD_CYCLES.fetch_add(hal::time::cycles().wrapping_sub(c0), Relaxed); // SELF-9.4 (interrupts in it too)
         hal::wdt::feed();
@@ -281,13 +318,18 @@ fn run_thread_executor(init: impl FnOnce(Spawner)) -> ! {
         if hal::sys::stack_at_floor() {
             board::fault_at(Some(restart::STACK));
         }
-        if !settled && embassy_time::Instant::now().as_millis() >= restart::SETTLED_MS {
+        if !SETTLED.load(Relaxed) && embassy_time::Instant::now().as_millis() >= restart::SETTLED_MS {
             restart::settled();
-            settled = true;
+            SETTLED.store(true, Relaxed);
         }
+    }
+
+    /// Asleep until the next event (returns at once if a task was woken since the poll).
+    #[inline(never)]
+    fn sleep(&mut self) {
         cortex_m::interrupt::disable();
         let t0 = hal::time::us16();
-        cortex_m::asm::wfe(); // returns at once if a task was woken since the poll
+        cortex_m::asm::wfe();
         let t1 = hal::time::us16();
         // SAFETY: re-enables what the line above masked; no critical section is open here.
         unsafe { cortex_m::interrupt::enable() };
@@ -296,5 +338,45 @@ fn run_thread_executor(init: impl FnOnce(Spawner)) -> ! {
         if hal::clock::is_low() {
             IDLE_LOW_US.fetch_add(slept, Relaxed); // SELF-9.3
         }
+    }
+
+    fn in_poll(&self) -> bool {
+        IN_POLL.load(Relaxed)
+    }
+
+    fn arm(&mut self) {
+        TICKED.store(false, Relaxed);
+        store::TICK.signal(());
+    }
+
+    fn ticked(&self) -> bool {
+        TICKED.load(Relaxed)
+    }
+
+    fn spin(&mut self) {
+        ferrite_core::flashstats::add(&ferrite_core::flashstats::SPINS, 1);
+        uradio_bus::Delay::delay_us(&mut bus::BusyDelay, 1000);
+    }
+}
+
+/// The store's flash wait (1 ms, SAFE-8.6), on the main loop's stack with a store write's frames below: the tasks
+/// run meanwhile, as they did while the old Storage task awaited its timer.
+#[inline(never)]
+pub fn thread_pause() {
+    let c0 = hal::time::cycles();
+    // SAFETY: set once by the main loop to its executor, which lives for ever, before the store is made.
+    let executor: &'static raw::Executor = unsafe { &*THREAD_EXECUTOR.load(Relaxed) };
+    ferrite_core::threadloop::pause(&mut Main(executor));
+    restart::mark_task(ferrite_core::hangmark::task::STORAGE, ferrite_core::hangmark::WORK); // SAFE-8.4
+    PAUSE_CYCLES.fetch_add(hal::time::cycles().wrapping_sub(c0), Relaxed);
+}
+
+/// The 1 ms of the store's wait, timed by a task so the wake is the executor's (as the old Storage task's timer was).
+#[embassy_executor::task]
+async fn ticker() {
+    loop {
+        store::TICK.wait().await;
+        embassy_time::Timer::after_millis(1).await;
+        TICKED.store(true, Relaxed);
     }
 }

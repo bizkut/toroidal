@@ -407,7 +407,7 @@ impl Sample {
         self.lists.set(l);
     }
 
-    /// A channel write from the app ([`crate::App::pop_write`]), as the Storage task does it in SPI flash.
+    /// A channel write from the app ([`crate::App::pop_write`]), as the store writer does it in SPI flash.
     pub fn apply(&self, w: ChanWrite) {
         self.lists_moved(w.lists());
         match w {

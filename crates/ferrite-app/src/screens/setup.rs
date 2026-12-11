@@ -88,10 +88,12 @@ const SAVE: [(&str, &str, crate::text::Txt); 4] = [
 ];
 /// Owner card fields.
 const OWNER: [&str; 3] = ["Name", "Phone", "E-mail"];
-/// Multi-tap letters per digit key (KEY-12); the digit itself comes last.
+/// The owner card's multi-tap letters per digit key (KEY-12); the digit itself comes last. The callsign's are text
+/// entry's station callsign layout (capitals, digits, - and /: SETUP-12).
 const TAPS: [&[u8]; 10] = [b" 0", b".-/@1", b"ABC2", b"DEF3", b"GHI4", b"JKL5", b"MNO6", b"PQRS7", b"TUV8", b"WXYZ9"];
-/// A second tap on the same key within this long picks the next letter.
-const TAP_MS: u32 = 1000;
+/// Text entry's layouts ([`super::text::legend`]): the digits, the station callsign's capitals.
+const DIGIT_KEYS: u8 = 2;
+const CALL_KEYS: u8 = 6;
 
 /// Flags.
 const FIRST: u8 = 1; // first boot: BACK on page 1 does nothing
@@ -104,7 +106,7 @@ pub struct Setup {
     pub page: u8,
     pub row: u8,
     flags: u8,
-    /// Multi-tap: the last key (digit + 1, 0 none), how many taps, and when (ms / 16, wrapping at 4 s).
+    /// Multi-tap: the last key (digit + 1, 0 none), the place on it of the letter typed, and when (ms / 16, wrapping at 4 s).
     tap_key: u8,
     tap_n: u8,
     tap_at: u8,
@@ -176,22 +178,16 @@ impl Setup {
     fn tap(self, app: &mut App, d: u8) {
         let owner = self.ask() == Ask::Owner;
         let now = (app.now / 16) as u8;
-        let again = self.tap_key == d + 1 && now.wrapping_sub(self.tap_at) as u32 * 16 < TAP_MS;
-        let mut set: &[u8] = TAPS[d as usize];
-        if !owner {
-            // Callsigns: capitals, digits, - and / only (SETUP-12).
-            set = match d {
-                0 => b"0",
-                1 => b"-/1",
-                _ => set,
-            };
-        }
+        let again = self.tap_key == d + 1 && now.wrapping_sub(self.tap_at) as u32 * 16 < super::text::TAP_MS;
         let digits = self.flags & DIGITS != 0;
-        let n = if again && !digits { (self.tap_n + 1) % set.len() as u8 } else { 0 };
-        let mut c = if digits { b'0' + d } else { set[n as usize] };
-        if self.flags & LOWER != 0 {
-            c = c.to_ascii_lowercase();
-        }
+        // Callsigns: capitals, digits, - and / only (SETUP-12).
+        let set = match (digits, owner) {
+            (true, _) => super::text::legend(DIGIT_KEYS, d),
+            (false, true) => TAPS[d as usize % 10],
+            (false, false) => super::text::legend(CALL_KEYS, d),
+        };
+        let lower = self.flags & LOWER != 0;
+        let (n, c) = super::text::letter(set, if again && !digits { self.tap_n as usize + 1 } else { 0 }, &|c| Some(if lower { c.to_ascii_lowercase() } else { c }));
         let ok = match (owner, again && !digits) {
             (false, true) => {
                 app.set.callsign.set_last(c);

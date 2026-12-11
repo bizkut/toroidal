@@ -45,6 +45,19 @@ pub enum Ask {
     ClearRecent,
 }
 
+impl crate::screens::shared::MixIn for Ask {
+    #[inline(never)]
+    fn mix(&self, m: crate::screens::shared::Mix) -> crate::screens::shared::Mix {
+        let m = m.n(crate::screens::shared::variant(self));
+        match *self {
+            Ask::Reset { armed } => m.n(armed as u32),
+            Ask::DeleteChannel(n) | Ask::DeleteZone(n) | Ask::ToneTx(n) => m.n(n as u32),
+            Ask::DeletePreset(n) => m.n(n as u32),
+            Ask::CopyToVfo | Ask::AcceptCal | Ask::ClearSkips | Ask::ClearRecent => m,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Confirm {
     pub ask: Ask,
@@ -261,7 +274,7 @@ impl View for Confirm {
             }
             Ask::Reset { .. } | Ask::AcceptCal | Ask::ClearSkips | Ask::ClearRecent => {}
         }
-        if app.dirty(R_TOP, Mix::new().any(&self.ask).h(&what).h(&title).get()) {
+        if app.dirty(R_TOP, Mix::new().h(&self.ask).h(&what).h(&title).get()) {
             lcd.fill(0, 21, 240, 279, BG);
             let col = if matches!(self.ask, Ask::ToneTx(_) | Ask::CopyToVfo) { TEXT } else { AMBER };
             w::field(lcd, 12, 216, 36, 54, 50, title.as_bytes(), &w::st(&UI_12B, col, BG, Align::Left));

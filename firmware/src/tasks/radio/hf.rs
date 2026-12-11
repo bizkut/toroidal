@@ -16,7 +16,7 @@ const MODE_USB: u8 = 3;
 const MODE_LSB: u8 = 4;
 const MODE_CW: u8 = 5;
 
-/// A read of the SPI parts' range (`store::part_read`), tried again while the Storage task has the chip, for up
+/// A read of the SPI parts' range (`store::part_read`), tried again while the store writer has the chip, for up
 /// to half a second.
 async fn part_read_wait(addr: u32, buf: &mut [u8]) -> Result<(), si4732::Error> {
     for _ in 0..500 {

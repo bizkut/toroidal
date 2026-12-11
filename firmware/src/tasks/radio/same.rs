@@ -10,7 +10,7 @@ impl Radio {
     /// again whenever its chip retunes or wakes (Battery Save keeps its cycle, WX-11) and after each burst.
     pub(super) fn same_tick(&mut self, now: u32) {
         // TERM-43: the bench's FSK modem test has the modem meanwhile; SAME sets up again after it.
-        #[cfg(feature = "bench")]
+        #[cfg(feature = "bench-extra")]
         if self.fsk.is_some() {
             return self.fsk_tick();
         }

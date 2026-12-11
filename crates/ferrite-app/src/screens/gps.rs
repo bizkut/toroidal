@@ -28,12 +28,16 @@ pub enum Page {
     Go,
 }
 
+crate::screens::shared::mix_enum!(Page);
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Gps {
     pub page: Page,
     /// The waypoint list's position.
     pub cur: Cursor,
 }
+
+crate::screens::shared::mix_fields!(Gps { page, cur });
 
 impl Gps {
     pub fn new(page: Page) -> Self {
@@ -236,7 +240,7 @@ fn position(app: &mut App, lcd: &mut impl Panel, data: &dyn Data, fix: Option<Fi
     };
     // The position, large (GPS-15): latitude and longitude in the 0 6 3 format; as a grid square, the square
     // large and the coordinates small under it.
-    if app.dirty(R_ROW, Mix::new().any(&f.pos).h(&fmt).get()) {
+    if app.dirty(R_ROW, Mix::new().h(&f.pos).h(&fmt).get()) {
         ferrite_ui::canvas::banded(lcd, 0, 42, 240, 64, BG, |lcd| {
             let (big, small) = position_lines(f, fmt);
             if fmt == 3 {
@@ -540,7 +544,7 @@ fn go(app: &mut App, lcd: &mut impl Panel, data: &dyn Data, fix: Option<Fix>, i:
     let units = app.set.units;
     let where_ = fix.map(|f| dist_bearing(f.pos, wp.pos));
     let course = fix.filter(|f| f.speed_kmh >= MOVING_KMH).map(|f| (f.heading, f.speed_kmh));
-    if app.dirty(R_TOP, Mix::new().any(&wp).h(&where_).get()) {
+    if app.dirty(R_TOP, Mix::new().h(&wp).h(&where_).get()) {
         ferrite_ui::canvas::banded(lcd, 0, 20, 240, 50, BG, |lcd| {
             lcd.text4(8, 42, wp.name.as_bytes(), &UI_12B, TEXT, BG);
             // the position page's coordinate format (deg-min under a grid square), not the lists' compact one

@@ -73,7 +73,7 @@ pub const FLAG_PRIORITY: u8 = 0x80;
 pub const MAX_CHANNELS: u16 = ferrite_core::scan::MAX_CHANNELS;
 const _: () = assert!(MAX_CHANNELS == 4000, "the screens' and the terminal's texts say 4000 (decision 333)");
 
-/// A change to the stored channels, for whoever owns them (the Storage task; the simulator's RAM store),
+/// A change to the stored channels, for whoever owns them (the store writer; the simulator's RAM store),
 /// from [`crate::App::pop_write`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChanWrite {

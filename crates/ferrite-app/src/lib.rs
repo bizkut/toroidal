@@ -777,7 +777,7 @@ impl App {
         }
     }
 
-    /// The next channel write for the store's owner (the Storage task; the simulator's store). Drained, like
+    /// The next channel write for the store's owner (the store writer; the simulator's store). Drained, like
     /// [`App::pop_cmd`], after every input.
     pub fn pop_write(&mut self) -> Option<ChanWrite> {
         self.write.take()

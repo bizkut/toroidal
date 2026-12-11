@@ -15,6 +15,9 @@ bench = []
 # overflowed the 1012 KB by 12.8 KB): with this their screens are there, say so and do nothing (`EXTRAS`). The
 # firmware's `bench` sets it; host builds and the images a user installs never do.
 lean = []
+# TERM-38.1: the bench tests no tool calls (`fsk`, `synthfsk`): their requests and answers. Off in the
+# tx-bench image (it has to fit in 948 KB, ferrite#523); on in the simulator's bench build and the host tests.
+bench-extra = ["bench"]
 
 [dependencies]
 uafsk.workspace = true

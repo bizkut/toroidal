@@ -24,6 +24,8 @@ pub enum Page {
     Aprs,
 }
 
+crate::screens::shared::mix_enum!(Page);
+
 /// One cell: its short label and the setting's menu path (MENU 0 ...).
 type Cell = (&'static str, &'static [u8]);
 

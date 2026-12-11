@@ -1,4 +1,4 @@
-//! The simulators' store ([`Sample`]): each request does to the sample records what the Storage task does to SPI
+//! The simulators' store ([`Sample`]): each request does to the sample records what the store writer does to SPI
 //! flash, and answers false where the real one would refuse.
 
 use crate::chan::{ChanWrite, ChannelStore, Name, NO_ZONE};

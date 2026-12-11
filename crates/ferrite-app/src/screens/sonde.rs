@@ -31,6 +31,8 @@ pub struct Sonde {
     pub n: u8,
 }
 
+crate::screens::shared::mix_fields!(Sonde { pick, n });
+
 /// SONDE-1, SONDE-2: the newest sonde, the radio listening on the active slot's frequency when it is in the
 /// sondes' band, else on 403.00 MHz.
 pub fn open(app: &mut App) -> Screen {

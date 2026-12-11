@@ -1632,6 +1632,9 @@ enum C {
     Job(u8),
     #[cfg(feature = "bench")]
     Bench(u8),
+    /// TERM-38.1: the bench tests no tool calls, in `bench-extra` builds only.
+    #[cfg(feature = "bench-extra")]
+    Extra(u8),
     #[cfg(feature = "bench")]
     Acars,
 }
@@ -1668,26 +1671,26 @@ const CMDS: &[(&str, C)] = &[
     ("txtest", C::Bench(0)),
     #[cfg(feature = "bench")]
     ("bk", C::Bench(1)),
+    #[cfg(feature = "bench-extra")]
+    ("fsk", C::Extra(0)),
     #[cfg(feature = "bench")]
-    ("fsk", C::Bench(2)),
+    ("meter", C::Bench(2)),
+    #[cfg(feature = "bench-extra")]
+    ("synthfsk", C::Extra(1)),
     #[cfg(feature = "bench")]
-    ("meter", C::Bench(3)),
+    ("pin", C::Bench(3)),
     #[cfg(feature = "bench")]
-    ("synthfsk", C::Bench(4)),
+    ("si", C::Bench(4)),
     #[cfg(feature = "bench")]
-    ("pin", C::Bench(5)),
+    ("bt", C::Bench(5)),
     #[cfg(feature = "bench")]
-    ("si", C::Bench(6)),
+    ("rx", C::Bench(6)),
     #[cfg(feature = "bench")]
-    ("bt", C::Bench(7)),
+    ("lcd", C::Bench(7)),
     #[cfg(feature = "bench")]
-    ("rx", C::Bench(8)),
+    ("crash", C::Bench(8)),
     #[cfg(feature = "bench")]
-    ("lcd", C::Bench(9)),
-    #[cfg(feature = "bench")]
-    ("crash", C::Bench(10)),
-    #[cfg(feature = "bench")]
-    ("dac", C::Bench(11)),
+    ("dac", C::Bench(9)),
     #[cfg(feature = "bench")]
     ("acars", C::Acars),
     ("load", C::Load),
@@ -1721,6 +1724,9 @@ fn line_run<S: ChannelStore>(app: &mut App, st: &S, dev: &Device, loading: bool,
         // TERM-38 (decision 151): a user build knows the bench commands by name only.
         #[cfg(not(feature = "bench"))]
         _ if BENCH_ONLY.iter().any(|b| same(c, b.as_bytes())) => return Err(not_in_build(c, t)),
+        // TERM-38.1: a bench build without `bench-extra` (tx-bench) knows those by name only.
+        #[cfg(all(feature = "bench", not(feature = "bench-extra")))]
+        _ if EXTRA_ONLY.iter().any(|b| same(c, b.as_bytes())) => return Err(no!(t, "{}: not in this build: a bench-extra build has it", Bytes(c))),
         _ => return Err(no!(t, "{}: no such command; help lists them", Bytes(c))),
     };
     match cmd {
@@ -1750,7 +1756,9 @@ fn line_run<S: ChannelStore>(app: &mut App, st: &S, dev: &Device, loading: bool,
         #[cfg(feature = "bench")]
         C::Job(j) => Ok(Done::Debug(Job::new([Kind::Gpio, Kind::Mic(false), Kind::Mic(true)][j as usize]))),
         #[cfg(feature = "bench")]
-        C::Bench(b) => [txtest, bk, fsk, meter, synthfsk, pin, si, bt, rx, lcd, crash, dac][b as usize](t),
+        C::Bench(b) => [txtest, bk, meter, pin, si, bt, rx, lcd, crash, dac][b as usize](t),
+        #[cfg(feature = "bench-extra")]
+        C::Extra(b) => [fsk, synthfsk][b as usize](t),
         #[cfg(feature = "bench")]
         C::Acars => acars(app, st, t),
         C::Load => Ok(Done::Load),
@@ -1900,6 +1908,10 @@ use super::debug::{BK_REGS, MEM_MAX};
 /// or tx build compiles them out but knows their names, so it can say where they are; `gps` alone (the last fix)
 /// is in every build, its `query`, `nmea` and `standby` are the bench's.
 pub const BENCH_ONLY: [&str; 18] = ["dac", "pin", "mem", "mem32", "gpio", "bk", "si", "bt", "rx", "mic", "af", "txtest", "lcd", "fsk", "meter", "synthfsk", "crash", "acars"];
+
+/// TERM-38.1: the bench tests no tool in `tools/` calls, in `bench-extra` builds only (the `bench-extra` cargo
+/// feature): the tx-bench image leaves them out to fit in 948 KB (ferrite#523) and knows them by name only.
+pub const EXTRA_ONLY: [&str; 2] = ["fsk", "synthfsk"];
 
 /// ACARS-8: `acars feed [N]` hands the first N sample frames (all without N) to the ACARS list as if just heard on
 /// the frequency picked; `acars clear` empties it; `acars` says how many there are. ACARS-11.1: `acars tune FREQ`
@@ -2148,7 +2160,7 @@ fn dac(t: &mut Toks) -> Result<Done, No> {
     Ok(Done::Debug(Job::new(Kind::Dac { hz, level })))
 }
 
-#[cfg(feature = "bench")]
+#[cfg(feature = "bench-extra")]
 /// TERM-45 (decision 318, a bench test): `synthfsk cal MS SHIFT DEV` holds tone 1's gain at 0 to 127 in nine steps;
 /// `synthfsk MS SUB SHIFT DEV G0 G1 G2 G3` sends 4FSK (M17's symbols, PRBS9) by stepping the gain, SUB steps a
 /// symbol. MS the run (100-5000), SHIFT the carrier moved down (Hz, 0-9990), DEV REG_40's scale (0-4095), Gn the gains
@@ -2201,7 +2213,7 @@ fn meter(t: &mut Toks) -> Result<Done, No> {
     Ok(Done::Debug(Job::new(Kind::Meter(set))))
 }
 
-#[cfg(feature = "bench")]
+#[cfg(feature = "bench-extra")]
 /// TERM-43 (decision 305, a bench test): the BK4829's FSK modem. `fsk` shows the counts and the last frame, `fsk off`
 /// ends it, `fsk rx SPEED [nocrc]` receives on the active slot's chip, `fsk tx SPEED N [nocrc]` arms N frames (1 to
 /// 999) for the next PTT key-up. SPEED: `1200`, `2400` (any plain FSK rate 300 to 9600), `ffsk1800`, `ffsk2400`;
@@ -2774,7 +2786,7 @@ pub fn list_line<S: ChannelStore>(app: &App, st: &S, dev: &Device, live: &ferrit
         List::Help => {
             // UPD-22: the lines are in the text pack; without it, one line saying so
             let i = i as usize;
-            match HELP.get(i).or_else(|| HELP_BENCH.get(i.wrapping_sub(HELP.len()))) {
+            match [&HELP[..], &HELP_BENCH[..], &HELP_EXTRA[..], &HELP_END[..]].into_iter().flatten().nth(i) {
                 Some(_) if !crate::text::present() => {
                     out.push(b"help: the text pack is missing; install this version's update file (.ffw) again");
                     i == 0
@@ -2847,7 +2859,7 @@ static HELP: [Txt; 22] = [
 ];
 /// TERM-38: the bench commands' help in a bench build, or where they are in a user build.
 #[cfg(feature = "bench")]
-static HELP_BENCH: [Txt; 35] = [
+static HELP_BENCH: [Txt; 31] = [
     txt!(""),
     txt!("Bench builds only (bring-up, tx-bench; hex addresses, registers and values; Esc stops):"),
     txt!("  mem 20000000 64        bytes of MCU memory (flash, RAM)"),
@@ -2878,12 +2890,21 @@ static HELP_BENCH: [Txt; 35] = [
     txt!("  bk rxif 5A20  bk rxif off   bench test: REG_43 after every FM tune (RX IF width)"),
     txt!("  bk hold 73 4692   bk hold off   bench test: up to 4 registers after every FM tune"),
     txt!("  meter on       meter        bench test: RX audio levels 50 Hz-12.5 kHz at 48 kHz"),
+    txt!("  acars feed [N]         the ACARS list: N sample messages heard now; acars clear; acars"),
+];
+/// TERM-38.1: the bench tests in `bench-extra` builds only (not tx-bench's: no tool calls them).
+#[cfg(feature = "bench-extra")]
+static HELP_EXTRA: [Txt; 3] = [
     txt!("  synthfsk 3000 4 2400 1290 10 40 70 100   bench test while keyed: 4FSK from tone 1's gain"),
     txt!("  fsk rx 2400 [nocrc]    bench test: the BK4829's FSK modem on the active slot; fsk, fsk off"),
     txt!("  fsk tx 2400 20         20 test frames at the next PTT key-up (Dry TX only; ffsk1800 ...)"),
-    txt!("  acars feed [N]         the ACARS list: N sample messages heard now; acars clear; acars"),
-    txt!("  The radio's own logic may rewrite a register you set (a tune, Battery Save)."),
 ];
+#[cfg(not(feature = "bench-extra"))]
+static HELP_EXTRA: [Txt; 0] = [];
+#[cfg(feature = "bench")]
+static HELP_END: [Txt; 1] = [txt!("  The radio's own logic may rewrite a register you set (a tune, Battery Save).")];
+#[cfg(not(feature = "bench"))]
+static HELP_END: [Txt; 0] = [];
 #[cfg(not(feature = "bench"))]
 static HELP_BENCH: [Txt; 3] = [
     txt!(""),

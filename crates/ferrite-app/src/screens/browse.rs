@@ -66,6 +66,8 @@ pub enum Mode {
     Renumber,
 }
 
+crate::screens::shared::mix_variants!(Mode { List, Actions(n), Move, Renumber });
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Browse {
     /// [`PICKER`]: picking a view (C8); 0: a zone's channels; else 1 + an index into VIEWS.
@@ -74,6 +76,8 @@ pub struct Browse {
     pub cur: Cursor,
     pub mode: Mode,
 }
+
+crate::screens::shared::mix_fields!(Browse { view, zone, cur, mode });
 
 impl Browse {
     pub fn new() -> Self {
@@ -527,7 +531,7 @@ fn picker(app: &mut App, lcd: &mut impl Panel, store: &impl ChannelStore, cur: C
             // a zone as the zones page shows it: chips and count, dimmed when empty (CHAN-27, CHAN-30)
             let r = super::zones::ZoneRow::of(app, store, i);
             let sel = i == cur.sel;
-            if app.dirty(R_ROW + row, Mix::new().h(&2u8).any(&r).h(&sel).get()) {
+            if app.dirty(R_ROW + row, Mix::new().h(&2u8).h(&r).h(&sel).get()) {
                 super::zones::zone_row(lcd, LIST_Y + row as i32 * ROW1_H, ROW1_H, &r, sel, app.cue());
             }
             return;

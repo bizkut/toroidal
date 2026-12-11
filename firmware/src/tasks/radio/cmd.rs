@@ -16,8 +16,163 @@ impl Radio {
         self.live.lease_drops = self.live.lease_drops.wrapping_add(1);
     }
 
-    /// One command from the UI.
+    /// One command from the UI: what never waits is done outside this state machine ([`Radio::cmd_now`],
+    /// ferrite#465), the commands that wait here.
     pub(super) async fn cmd(&mut self, c: RadioCmd) {
+        let Some(c) = self.cmd_now(c) else { return };
+        match c {
+            RadioCmd::TuneSlot { slot, freq } => {
+                let i = slot as usize % SLOTS;
+                (self.slots[i].freq, self.slots[i].clar) = (freq, 0); // VFO-22: a retune clears the clarifier
+                self.scans[i].stop();
+                self.chans_off(i);
+                let sl = &mut self.live.slots[i];
+                (sl.freq, sl.scanning, sl.held) = (freq, false, false);
+                if slot == self.active && self.hf.is_none() {
+                    self.select_rx(freq, Cause::ActiveSlot).await; // the active slot may move the relay
+                }
+                self.retune(slot);
+                self.save.activity(now_ms());
+            }
+            RadioCmd::Active(a) => {
+                self.active = a % SLOTS as u8;
+                if self.hf.is_none() {
+                    let f = self.slots[self.active as usize].freq;
+                    self.select_rx(f, Cause::ActiveSlot).await;
+                }
+            }
+            RadioCmd::BatterySave(level) => {
+                let a = self.save.set_level(level, now_ms());
+                self.apply(a).await;
+            }
+            RadioCmd::LowPower(on) => {
+                let a = self.save.set_cycle(on.then_some(ferrite_core::rxsleep::LOW_POWER), now_ms());
+                self.apply(a).await;
+            }
+            RadioCmd::Activity => {
+                let a = self.save.activity(now_ms());
+                self.apply(a).await;
+            }
+            RadioCmd::Broadcast(BroadcastCmd::Seek { up }) => self.bcast_seek(up).await,
+            RadioCmd::Broadcast(b) => {
+                self.seek_cancel(); // a station, AM or off ends a seek
+                // Errors: the UI shows no station. The cable log (TERM-28) says what the SI4732 did.
+                let r = broadcast(&mut self.si, b, self.si_opts).await;
+                // BCR-2, BCR-5: FM's live report (frequency, signal, stereo, RDS) from here on; the tick polls it.
+                self.fm = match (b, &r) {
+                    (BroadcastCmd::Off, _) | (BroadcastCmd::Am(_), _) | (_, Err(_)) => None,
+                    (_, Ok(f)) => Some(FmRx { freq: *f, rds: si4732::rds::Rds::init(), poll_at: 0, rds_turn: false }),
+                };
+                // A new station (or none): nothing of the last one's RDS carries over.
+                if matches!(self.live.mode, ModeLive::Fm { .. }) {
+                    self.live.mode = ModeLive::Off;
+                }
+                match (b, r.is_ok()) {
+                    (BroadcastCmd::Off, _) => log(b"si off", 0),
+                    (BroadcastCmd::Fm(f), true) => log(b"si fm ok, 10 khz ", f as u32),
+                    (BroadcastCmd::Am(k), true) => log(b"si am ok, khz ", k as u32),
+                    (BroadcastCmd::Seek { .. }, true) => {} // its own arm above
+                    (_, false) => log(b"si FAILED, cmd ", match b { BroadcastCmd::Fm(_) => 1, BroadcastCmd::Am(_) => 2, _ => 3 }),
+                }
+                if r.is_ok() && b != BroadcastCmd::Off {
+                    if let Ok(q) = self.si.rsq(&mut BusyDelay) {
+                        log(b"si rssi dbuv ", q.rssi as u32);
+                        log(b"si snr db ", q.snr as u32);
+                    }
+                }
+            }
+            RadioCmd::Hf { freq, mode, on } => self.hf(freq, mode, on).await,
+            RadioCmd::Shutdown => {
+                // TX-33: power off while keyed (a pass of the repeater too) unkeys first: PA drive 0, the chip out
+                // of transmit, the unkey wait, every select off, before any chip sleeps or the SI4732 is touched
+                // (TX audit M6). Stock unkeys nothing at power off (PE0, the save, then PA11 cleared).
+                // Each step in the cable log at its time (ms since boot, as the UI's "power off" lines).
+                log(b"shutdown: start at ms ", now_ms() as u32);
+                #[cfg(feature = "tx")]
+                if self.path.keyed().is_some() || self.tx.seq.keyed() {
+                    let mut s = Steps::default();
+                    self.tx.seq.safe(&mut self.path, now_ms() as u32, &mut s);
+                    self.run(&s).await;
+                    self.unkeyed();
+                    log(b"shutdown: unkeyed at ms ", now_ms() as u32);
+                }
+                for n in 0..2u8 {
+                    self.tune_chip(n, None).await;
+                }
+                self.seek_cancel();
+                let _ = broadcast(&mut self.si, BroadcastCmd::Off, self.si_opts).await;
+                let mut s = Steps::default();
+                self.path.safe(now_ms() as u32, &mut s);
+                self.run(&s).await;
+                speaker(false);
+                #[cfg(not(feature = "bench"))]
+                self.keyer_shutdown(); // CW-2: the sidetone's DAC and amp too
+                log(b"shutdown: chips off at ms ", now_ms() as u32);
+            }
+            RadioCmd::Counter(on) => self.counter(on).await,
+            RadioCmd::Beep { hz, ms } => self.beep(hz, ms).await,
+            RadioCmd::PermitPreview => {
+                self.permit_play(false, || false).await;
+            }
+            RadioCmd::Chime { sound, level } => self.chime(sound, level).await,
+            RadioCmd::BootSound { at } => self.boot_sound(at).await,
+            RadioCmd::Sweep { centre, step, on } => {
+                self.sweep_hold.clear();
+                self.scope(centre, step, on).await
+            }
+            RadioCmd::ScopeListen { freq, mode } => {
+                if let Some(sc) = self.scope.as_mut() {
+                    sc.trig.stop(); // SCOPE-10: the user's listen (or BACK) ends a triggered one's hold
+                }
+                self.scope_listen(freq, mode).await
+            }
+            #[cfg(feature = "tx")]
+            RadioCmd::Crossband(c) => self.crossband(c).await,
+            RadioCmd::SatRx(f) => self.sat_rx(f).await,
+            RadioCmd::AcarsRx(f) => self.acars_rx(f).await,
+            RadioCmd::DstarRx(f) => self.dstar_rx(f).await,
+            RadioCmd::SondeRx(f) => self.sonde_rx(f).await,
+            // CW-2 to CW-6 (`keyer`). CW-7: no keyer in the bench build
+            #[cfg(not(feature = "bench"))]
+            RadioCmd::Keyer { wpm, flags, pitch } => self.keyer(wpm, flags, pitch).await,
+            #[cfg(feature = "bench")]
+            RadioCmd::Keyer { .. } => {}
+            RadioCmd::SatUp(f) => self.sat_up(f).await,
+            #[cfg(feature = "tx")]
+            RadioCmd::Transmit { slot: sat::SAT_SLOT, on } if self.sat.is_some() => {
+                if on {
+                    self.sat_key().await;
+                } else {
+                    self.sat_unkey().await;
+                }
+            }
+            #[cfg(feature = "tx")]
+            RadioCmd::Transmit { slot, on } => {
+                // XB-14: local PTT interrupts a pass (unkeyed first) and holds the repeater until it's released.
+                if on {
+                    self.xb_hold(true).await;
+                }
+                self.transmit(slot, on, None).await;
+                if !on {
+                    self.xb_hold(false).await;
+                }
+            }
+            #[cfg(feature = "tx")]
+            RadioCmd::TxCut { .. } => {
+                // LINK-20, TX-47: a remote key-up lost: unkeyed as a cut, the carrier dropped at once.
+                self.transmit_cut().await;
+                self.xb_hold(false).await;
+            }
+            #[cfg(feature = "tx")]
+            RadioCmd::TransmitData { slot, power, on } => self.transmit(slot, on, Some(power)).await,
+            _ => {}
+        }
+    }
+
+    /// The part of a command that never waits (ferrite#465: kept out of [`Radio::cmd`]'s state machine): the lease,
+    /// the channel scans' share, and every command done without a wait. A command that waits comes back for `cmd`.
+    #[inline(never)]
+    fn cmd_now(&mut self, c: RadioCmd) -> Option<RadioCmd> {
         let now = now_ms() as u32;
         // The single-receiver command is the active slot's tune.
         let c = if let RadioCmd::Tune(freq) = c { RadioCmd::TuneSlot { slot: self.active, freq } } else { c };
@@ -42,27 +197,7 @@ impl Radio {
             | RadioCmd::ScanEntry { .. }
             | RadioCmd::ScanEntryLook { .. }
             | RadioCmd::ScanEntryTx { .. } => {}
-            RadioCmd::TuneSlot { slot, freq } => {
-                let i = slot as usize % SLOTS;
-                (self.slots[i].freq, self.slots[i].clar) = (freq, 0); // VFO-22: a retune clears the clarifier
-                self.scans[i].stop();
-                self.chans_off(i);
-                let sl = &mut self.live.slots[i];
-                (sl.freq, sl.scanning, sl.held) = (freq, false, false);
-                if slot == self.active && self.hf.is_none() {
-                    self.select_rx(freq, Cause::ActiveSlot).await; // the active slot may move the relay
-                }
-                self.retune(slot);
-                self.save.activity(now_ms());
-            }
             RadioCmd::SlotParam { slot, param, value } => self.param(slot, param, value),
-            RadioCmd::Active(a) => {
-                self.active = a % SLOTS as u8;
-                if self.hf.is_none() {
-                    let f = self.slots[self.active as usize].freq;
-                    self.select_rx(f, Cause::ActiveSlot).await;
-                }
-            }
             RadioCmd::Watch(m) => self.watch_set = m,
             RadioCmd::Awake(m) => self.keep = m,
             RadioCmd::AprsSlot(m) => {
@@ -161,49 +296,8 @@ impl Radio {
                     AMP_EN[0].write(true);
                 }
             }
-            RadioCmd::BatterySave(level) => {
-                let a = self.save.set_level(level, now_ms());
-                self.apply(a).await;
-            }
-            RadioCmd::LowPower(on) => {
-                let a = self.save.set_cycle(on.then_some(ferrite_core::rxsleep::LOW_POWER), now_ms());
-                self.apply(a).await;
-            }
-            RadioCmd::Activity => {
-                let a = self.save.activity(now_ms());
-                self.apply(a).await;
-            }
             RadioCmd::Squelch(l) => self.param(self.active, Param::Squelch, l as i32),
-            RadioCmd::Broadcast(BroadcastCmd::Seek { up }) => self.bcast_seek(up).await,
-            RadioCmd::Broadcast(b) => {
-                self.seek_cancel(); // a station, AM or off ends a seek
-                // Errors: the UI shows no station. The cable log (TERM-28) says what the SI4732 did.
-                let r = broadcast(&mut self.si, b, self.si_opts).await;
-                // BCR-2, BCR-5: FM's live report (frequency, signal, stereo, RDS) from here on; the tick polls it.
-                self.fm = match (b, &r) {
-                    (BroadcastCmd::Off, _) | (BroadcastCmd::Am(_), _) | (_, Err(_)) => None,
-                    (_, Ok(f)) => Some(FmRx { freq: *f, rds: si4732::rds::Rds::init(), poll_at: 0, rds_turn: false }),
-                };
-                // A new station (or none): nothing of the last one's RDS carries over.
-                if matches!(self.live.mode, ModeLive::Fm { .. }) {
-                    self.live.mode = ModeLive::Off;
-                }
-                match (b, r.is_ok()) {
-                    (BroadcastCmd::Off, _) => log(b"si off", 0),
-                    (BroadcastCmd::Fm(f), true) => log(b"si fm ok, 10 khz ", f as u32),
-                    (BroadcastCmd::Am(k), true) => log(b"si am ok, khz ", k as u32),
-                    (BroadcastCmd::Seek { .. }, true) => {} // its own arm above
-                    (_, false) => log(b"si FAILED, cmd ", match b { BroadcastCmd::Fm(_) => 1, BroadcastCmd::Am(_) => 2, _ => 3 }),
-                }
-                if r.is_ok() && b != BroadcastCmd::Off {
-                    if let Ok(q) = self.si.rsq(&mut BusyDelay) {
-                        log(b"si rssi dbuv ", q.rssi as u32);
-                        log(b"si snr db ", q.snr as u32);
-                    }
-                }
-            }
             RadioCmd::BcastSlot(s) => self.bcast_slot = s,
-            RadioCmd::Hf { freq, mode, on } => self.hf(freq, mode, on).await,
             RadioCmd::HfSeek { up } => self.hf_seek(up),
             RadioCmd::SiOpts(o) => {
                 // BCR-32, HF-35: kept for the next power-up, and applied now if the SI4732 runs
@@ -214,49 +308,15 @@ impl Radio {
                     }
                 }
             }
-            RadioCmd::Shutdown => {
-                // TX-33: power off while keyed (a pass of the repeater too) unkeys first: PA drive 0, the chip out
-                // of transmit, the unkey wait, every select off, before any chip sleeps or the SI4732 is touched
-                // (TX audit M6). Stock unkeys nothing at power off (PE0, the save, then PA11 cleared).
-                // Each step in the cable log at its time (ms since boot, as the UI's "power off" lines).
-                log(b"shutdown: start at ms ", now_ms() as u32);
-                #[cfg(feature = "tx")]
-                if self.path.keyed().is_some() || self.tx.seq.keyed() {
-                    let mut s = Steps::default();
-                    self.tx.seq.safe(&mut self.path, now_ms() as u32, &mut s);
-                    self.run(&s).await;
-                    self.unkeyed();
-                    log(b"shutdown: unkeyed at ms ", now_ms() as u32);
-                }
-                for n in 0..2u8 {
-                    self.tune_chip(n, None).await;
-                }
-                self.seek_cancel();
-                let _ = broadcast(&mut self.si, BroadcastCmd::Off, self.si_opts).await;
-                let mut s = Steps::default();
-                self.path.safe(now_ms() as u32, &mut s);
-                self.run(&s).await;
-                speaker(false);
-                #[cfg(not(feature = "bench"))]
-                self.keyer_shutdown(); // CW-2: the sidetone's DAC and amp too
-                log(b"shutdown: chips off at ms ", now_ms() as u32);
-            }
-            RadioCmd::Counter(on) => self.counter(on).await,
             RadioCmd::Lease => {} // MODE-3: renewed above (`Lease::note`)
             RadioCmd::Same(on) => self.same_on = on,
             RadioCmd::Pager(baud) => self.pager.baud = baud, // DEC-23
             RadioCmd::DtmfRx(on) => self.dtmf_on = on,
-            RadioCmd::Beep { hz, ms } => self.beep(hz, ms).await,
             RadioCmd::PermitStep { i, hz, ms } => {
                 if let Some(s) = self.permit.get_mut(i as usize) {
                     *s = (hz, ms);
                 }
             }
-            RadioCmd::PermitPreview => {
-                self.permit_play(false, || false).await;
-            }
-            RadioCmd::Chime { sound, level } => self.chime(sound, level).await,
-            RadioCmd::BootSound { at } => self.boot_sound(at).await,
             #[cfg(feature = "tx")]
             RadioCmd::ToneBurst { on } => self.keyed_tone(if on { Some(1750) } else { None }, None),
             #[cfg(feature = "tx")]
@@ -292,10 +352,6 @@ impl Radio {
             // Not on the radio yet, each waiting on something named in the manual's Status lines: band scope,
             // tone search, crossband (chapters 21, 22, 19): their own exclusive modes, after 2d.
             RadioCmd::ScopeCfg { bars, dwell, strip } => self.scope_cfg = (bars, dwell, strip),
-            RadioCmd::Sweep { centre, step, on } => {
-                self.sweep_hold.clear();
-                self.scope(centre, step, on).await
-            }
             // SCOPE-14: the pass starts again from its first point once the hold is over.
             RadioCmd::SweepHold => {
                 let now = now_ms() as u32;
@@ -305,12 +361,6 @@ impl Radio {
                         self.scope_point();
                     }
                 }
-            }
-            RadioCmd::ScopeListen { freq, mode } => {
-                if let Some(sc) = self.scope.as_mut() {
-                    sc.trig.stop(); // SCOPE-10: the user's listen (or BACK) ends a triggered one's hold
-                }
-                self.scope_listen(freq, mode).await
             }
             // SCOPE-10: at once on a sweep running (home's strip has no trigger)
             RadioCmd::ScopeTrigger { line, act, mode } => {
@@ -328,8 +378,6 @@ impl Radio {
             }
             // Tone search: its own exclusive mode (TSRCH-3); until Oct 15, 2026 this dropped it.
             RadioCmd::ToneSearch { slot, on } => self.tone_search(slot, on),
-            #[cfg(feature = "tx")]
-            RadioCmd::Crossband(c) => self.crossband(c).await,
             // XB-2: no transmit in this build; the UI refuses first, and the radio says so too.
             #[cfg(not(feature = "tx"))]
             RadioCmd::Crossband(c) => {
@@ -342,48 +390,13 @@ impl Radio {
                 self.tx.plan = Some((tx, r, extend, confirmed));
                 self.tx.region = Some((r, extend));
             }
-            RadioCmd::SatRx(f) => self.sat_rx(f).await,
-            RadioCmd::AcarsRx(f) => self.acars_rx(f).await,
-            RadioCmd::DstarRx(f) => self.dstar_rx(f).await,
-            RadioCmd::SondeRx(f) => self.sonde_rx(f).await,
-            // CW-2 to CW-6 (`keyer`). CW-7: no keyer in the bench build
-            #[cfg(not(feature = "bench"))]
-            RadioCmd::Keyer { wpm, flags, pitch } => self.keyer(wpm, flags, pitch).await,
-            #[cfg(feature = "bench")]
-            RadioCmd::Keyer { .. } => {}
-            RadioCmd::SatUp(f) => self.sat_up(f).await,
             RadioCmd::SatTone { tone, hd, power } => self.sat_tone(tone, hd, power),
-            #[cfg(feature = "tx")]
-            RadioCmd::Transmit { slot: sat::SAT_SLOT, on } if self.sat.is_some() => {
-                if on {
-                    self.sat_key().await;
-                } else {
-                    self.sat_unkey().await;
-                }
-            }
-            #[cfg(feature = "tx")]
-            RadioCmd::Transmit { slot, on } => {
-                // XB-14: local PTT interrupts a pass (unkeyed first) and holds the repeater until it's released.
-                if on {
-                    self.xb_hold(true).await;
-                }
-                self.transmit(slot, on, None).await;
-                if !on {
-                    self.xb_hold(false).await;
-                }
-            }
-            #[cfg(feature = "tx")]
-            RadioCmd::TxCut { .. } => {
-                // LINK-20, TX-47: a remote key-up lost: unkeyed as a cut, the carrier dropped at once.
-                self.transmit_cut().await;
-                self.xb_hold(false).await;
-            }
-            #[cfg(feature = "tx")]
-            RadioCmd::TransmitData { slot, power, on } => self.transmit(slot, on, Some(power)).await,
             // Transmit code is out of this build: the UI refuses first (RX-only build).
             #[cfg(not(feature = "tx"))]
             RadioCmd::Transmit { .. } | RadioCmd::TxCut { .. } | RadioCmd::TransmitData { .. } | RadioCmd::TxPlan { .. } => {}
             RadioCmd::Tune(_) => {}
+            _ => return Some(c),
         }
+        None
     }
 }

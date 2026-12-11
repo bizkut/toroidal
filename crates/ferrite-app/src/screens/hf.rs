@@ -290,7 +290,7 @@ const USED_MS: u32 = 10_000;
 pub const RECENT: usize = 10;
 
 /// HF mode's VFO, options and recent list (HF-27 to HF-29). Lives with the settings; written to its own SPI
-/// sector (0x084000) on leaving, once the Storage task does that. What changes while tuning (when the
+/// sector (0x084000) on leaving, once the store writer does that. What changes while tuning (when the
 /// frequency was tuned, a frequency being typed) is the App's ([`super::activity::RadioUi`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HfMem {

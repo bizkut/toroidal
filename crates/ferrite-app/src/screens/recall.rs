@@ -17,6 +17,8 @@ pub struct Recall {
     pub cur: Cursor,
 }
 
+crate::screens::shared::mix_fields!(Recall { cur });
+
 const ALL: fn(u16) -> bool = |_| true;
 
 fn n(app: &App) -> u16 {

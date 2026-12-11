@@ -494,7 +494,7 @@ fn first_boot_after_setup_seeds_the_regions_presets() {
 
 /// Writes past the last channel number fail; a zone deleted through the channel queue (CHAN-12) leaves its
 /// channels in no zone; an existing zone written again is renamed in place; 512 zones and 16 presets at most. The
-/// Storage task checks again what the screens checked: a renumber onto a channel stored meanwhile, or an edit of
+/// store writer checks again what the screens checked: a renumber onto a channel stored meanwhile, or an edit of
 /// one deleted meanwhile, is refused and changes nothing.
 #[test]
 fn out_of_range_full_and_stale_requests() {
@@ -591,32 +591,38 @@ impl ferrite_store::Nor for Slow {
         self.left = self.left.saturating_sub(1);
         Ok(b)
     }
-    async fn pause() {
-        let mut once = false;
-        core::future::poll_fn(|cx| {
-            if once {
-                core::task::Poll::Ready(())
-            } else {
-                once = true;
-                cx.waker().wake_by_ref();
-                core::task::Poll::Pending
-            }
-        })
-        .await
+    fn pause() {
+        // the UI's turn: whatever the test put in HOOK runs at every pause
+        let h = HOOK.with(|h| h.get());
+        if let Some(h) = h {
+            // SAFETY: set and cleared by `with_hook`, which outlives every call
+            unsafe { (*h)() };
+        }
     }
+    async fn pause_async() {}
+}
+
+thread_local! { static HOOK: std::cell::Cell<Option<*mut dyn FnMut()>> = const { std::cell::Cell::new(None) }; }
+
+/// Runs `job` with `at_pause` called at every pause of the flash: the other tasks' turn on the radio.
+fn with_hook<R>(at_pause: &mut dyn FnMut(), job: impl FnOnce() -> R) -> R {
+    // SAFETY: the pointer is cleared before `at_pause`'s borrow ends
+    let p: *mut (dyn FnMut() + '_) = at_pause;
+    HOOK.with(|h| h.set(Some(unsafe { std::mem::transmute::<*mut (dyn FnMut() + '_), *mut (dyn FnMut() + 'static)>(p) })));
+    let r = job();
+    HOOK.with(|h| h.set(None));
+    r
 }
 
 #[test]
 fn reads_during_a_queued_write_see_old_or_new() {
     use ferrite_store::Nor;
-    use std::future::Future;
-    use std::task::{Context, Poll, Waker};
     let mut r = Rng(0xD1E5_0001);
     let mut f = seeded();
     let mut polls = 0u32;
     for i in 0..300u32 {
         let s: FlashStore<Slow, NoData> = FlashStore::new(Slow { f, left: 0 }, NoData);
-        ferrite_store::block(s.mount_async());
+        s.mount_now();
         s.set_deferred(true);
         let num = [0u16, 1, 2, 9, 11, 63, 64, 999, 7][r.below(9) as usize];
         let before = s.by_num(num).map(|x| x.0);
@@ -629,22 +635,15 @@ fn reads_during_a_queued_write_see_old_or_new() {
         assert!(s.apply(w));
         assert!(s.has_jobs() && !s.idle());
         let job = s.next_job().unwrap();
-        {
-        let mut fut = std::pin::pin!(s.run(job));
-        let mut cx = Context::from_waker(Waker::noop());
-        loop {
-            let done = matches!(fut.as_mut().poll(&mut cx), Poll::Ready(true));
+        let mut look = || {
             // The UI reads in between: the channel and its sector neighbours are whole, old or new.
             let now = s.by_num(num).map(|x| x.0);
             assert!(now == before || now == after, "iteration {i}: channel {num} read {now:?} mid-write");
             let now_others: Vec<_> = (0..MAX_CHANNELS).filter(|&n| n != num).map(|n| s.by_num(n).map(|x| x.0)).collect();
             assert!(now_others == others, "iteration {i}: another channel changed mid-write");
-            if done {
-                break;
-            }
             polls += 1;
-        }
-        }
+        };
+        assert!(with_hook(&mut look, || s.run(job)));
         assert!(s.idle());
         assert_eq!(s.by_num(num).map(|x| x.0), after);
         index_agrees(&s);
@@ -887,6 +886,47 @@ fn queued_channel_writes_share_a_rewrite() {
     assert_eq!(s.by_num(5).map(|x| x.0.rx), Some(14_530_000));
 }
 
+/// Decision 227 with the queue wrapped round its end (SAFE-8.6: the jobs kept move up in place, no copy of the
+/// queue on the stack): the merged writes leave, and the ones kept stay, once each and in order.
+#[test]
+fn a_merge_across_the_queues_end_keeps_the_rest_in_order() {
+    use ferrite_core::layout::CHANNELS;
+    let s = mount(SimFlash::new());
+    for n in 0..70u16 {
+        assert!(s.apply(ChanWrite::Put { ch: channel(n, NO_ZONE, 14_600_000 + n as u32 * 1250, "Old", DEFAULT_CFG), from: None }));
+    }
+    s.set_deferred(true);
+    let put = |n: u16, rx: u32| ChanWrite::Put { ch: channel(n, NO_ZONE, rx, "New", DEFAULT_CFG), from: None };
+    // six jobs run first: the queue's head is then 6 of 8, so the next five wrap round
+    for i in 0..6 {
+        assert!(s.apply(put(65, 14_400_000 + i * 1250)));
+        let j = s.next_job().unwrap();
+        ferrite_store::block(s.run(j));
+    }
+    let sector0 = (CHANNELS.start / 4096) as usize;
+    let before = s.nor().erases.clone();
+    assert!(s.apply(put(3, 14_500_000)));
+    assert!(s.apply(put(64, 14_510_000))); // sector 1: kept
+    assert!(s.apply(put(5, 14_520_000))); // merged
+    assert!(s.request(Op::NewZone)); // ends the run: kept
+    assert!(s.apply(put(9, 14_540_000))); // kept, after it
+    let j = s.next_job().unwrap();
+    ferrite_store::block(s.run(j));
+    assert_eq!(s.nor().erases[sector0] - before[sector0], 1, "3 and 5 in one rewrite");
+    let rx = |n| s.by_num(n).map(|x| x.0.rx);
+    assert_eq!((rx(3), rx(5), rx(64), rx(9)), (Some(14_500_000), Some(14_520_000), Some(14_600_000 + 64 * 1250), Some(14_600_000 + 9 * 1250)));
+    let mut runs = 0;
+    while let Some(j) = s.next_job() {
+        ferrite_store::block(s.run(j));
+        runs += 1;
+    }
+    assert_eq!(runs, 3, "64, the other job, 9: each once");
+    assert!(s.idle());
+    assert_eq!(s.nor().erases[sector0] - before[sector0], 2, "9 in a rewrite of its own, after the other job");
+    assert_eq!((rx(64), rx(9)), (Some(14_510_000), Some(14_540_000)));
+    index_agrees(&s);
+}
+
 /// Decision 227: rewrites take the 32 scratch sectors in turn, so each takes a 32nd of the erases; the first
 /// scratch sector isn't used any more.
 #[test]
@@ -994,7 +1034,7 @@ fn move_plan(target: &SimFlash) -> Vec<ferrite_app::data::DataWrite> {
     out
 }
 
-/// Runs the queued jobs as the Storage task does (false once the flash has died).
+/// Runs the queued jobs as the store writer does (false once the flash has died).
 fn drain(s: &Store) {
     while let Some(j) = s.next_job() {
         ferrite_store::block(s.run(j));
@@ -1128,7 +1168,7 @@ fn a_raw_rewrite_of_a_layout_3_chip_cut_anywhere_loses_nothing() {
 }
 
 /// LINK-62, decision 339: the stamp is taken only once the store has nothing queued or running (`busy` before);
-/// a restart right after its answer, before the Storage task has run it, leaves the mark: the radio waits for
+/// a restart right after its answer, before the store writer has run it, leaves the mark: the radio waits for
 /// Console, and the stamp sent again finishes it.
 #[test]
 fn a_reset_right_after_the_stamps_answer_waits_for_console() {
@@ -1148,7 +1188,7 @@ fn a_reset_right_after_the_stamps_answer_waits_for_console() {
     assert_eq!(s.count(), 11 - 3, "channels 63, 64 and 65 erased by the raw write, the rest kept");
 }
 
-/// LINK-59, decision 339: a raw write the Storage task has taken but not finished still counts as busy, so
+/// LINK-59, decision 339: a raw write the store writer has taken but not finished still counts as busy, so
 /// `DATA_READ` never reads (or CRCs) a half-done write; once done, the CRC is the written bytes'.
 #[test]
 fn a_raw_write_being_done_keeps_reads_waiting() {
@@ -1163,7 +1203,7 @@ fn a_raw_write_being_done_keeps_reads_waiting() {
     assert!(s.data().busy(), "the begin taken, the program queued");
     ferrite_store::block(s.run(begin));
     let j = s.next_job().unwrap();
-    assert!(s.data().busy(), "taken by the Storage task, not done: still busy");
+    assert!(s.data().busy(), "taken by the store writer, not done: still busy");
     ferrite_store::block(s.run(j));
     assert!(!s.data().busy() && s.idle());
     let mut c = ferrite_store::Crc32::new();
@@ -1267,7 +1307,7 @@ fn accepting_the_calibration_through_a_power_cut() {
 #[test]
 fn a_flush_refused_by_a_save_under_way_is_made_again() {
     let s = mount(SimFlash::new());
-    s.set_deferred(true); // as on the radio: the Storage task runs the save later
+    s.set_deferred(true); // as on the radio: the store writer runs the save later
     let mut a = app();
     a.set_watch(1);
     assert!(s.save(&a), "a save under way");

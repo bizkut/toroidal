@@ -43,6 +43,8 @@ pub enum Of {
     Msg,
 }
 
+crate::screens::shared::mix_enum!(Of);
+
 impl Of {
     pub fn screen(self) -> Screen {
         Screen::Options(Options { of: self, row: 0, confirm: false })

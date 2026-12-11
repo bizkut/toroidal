@@ -97,7 +97,7 @@ fn a_heavy_day_on_the_keypad() {
     assert!(scratch <= 3, "a scratch sector took {scratch} erases");
 }
 
-/// A Console bulk write of 1,000 changed channels through the Storage task's queue (8 deep, merged per sector):
+/// A Console bulk write of 1,000 changed channels through the store writer's queue (8 deep, merged per sector):
 /// each channel sector is erased about 63 / 8 times, each scratch sector a few times.
 #[test]
 fn a_console_bulk_write() {
@@ -107,7 +107,7 @@ fn a_console_bulk_write() {
     }
     let before = s.nor().erases.clone();
     s.set_deferred(true);
-    // The link's WRITE_MANY fills the queue; the Storage task takes a job, which merges what is queued behind it.
+    // The link's WRITE_MANY fills the queue; the store writer takes a job, which merges what is queued behind it.
     let mut n = 0u16;
     while n < 1000 || s.has_jobs() {
         while n < 1000 && s.apply(ChanWrite::Put { ch: channel(n, NO_ZONE, 14_400_000 + n as u32 * 125, "New", DEFAULT_CFG), from: None }) {
@@ -230,7 +230,7 @@ fn console_writes_preset_skips() {
     assert!(s.add_preset(&pr(b"2 m", 14_400_000)) && s.add_preset(&pr(b"70 cm", 43_000_000)));
     let list: Vec<u32> = (0..48).map(|j| 43_000_000 + 2_500 * (j + 1)).collect();
     let before = s.nor().erases.clone();
-    s.set_deferred(true); // as the link queues them for the Storage task
+    s.set_deferred(true); // as the link queues them for the store writer
     for at in (0..48).step_by(SKIP_CHUNK) {
         let mut f = [0; SKIP_CHUNK];
         f.copy_from_slice(&list[at..at + SKIP_CHUNK]);

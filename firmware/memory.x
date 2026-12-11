@@ -163,6 +163,14 @@ SECTIONS
      * patch streamed by the Radio task, once per switch to a sideband (HF-19). */
     *(.text.*12ferrite_core4part*);
     *(.text.*7ferrite5store9part_read*);
+    /* SAFE-8.6: the store's work, run by the main loop between polls of the thread executor (the store's code
+     * inlined into it), and the UI task's requests for it. */
+    *(.text.*7ferrite10store_work*);
+    *(.text.*7ferrite5store4work*);
+    *(.text.*7ferrite5store4asks*);
+    *(.text.*7ferrite5store5mount*);
+    *(.text.*7ferrite5store9check_cal*);
+    *(.text.*7ferrite5store11ssb_install*);
     *(.text.*4core3str7pattern*);
     *(.text.*4core3str8converts9from_utf8*);
     *(.text.*12ferrite_core4freq6format*);

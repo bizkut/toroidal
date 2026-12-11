@@ -711,7 +711,7 @@ fn other_tasks_records_pass_through() {
 }
 
 /// INBOX-3.1: at power-on the mail badge counts the unread messages to us (a read one or ours doesn't count). On
-/// the radio the log entry, the message and the heard row wait in the queue until the Storage task writes them;
+/// the radio the log entry, the message and the heard row wait in the queue until the store writer writes them;
 /// meanwhile there is no room for a link's channel records (LINK-41.1: only channel writes may queue together).
 #[test]
 fn the_radio_queue_and_the_mail_badge() {

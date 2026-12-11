@@ -45,6 +45,8 @@ pub enum EntryFor {
     OffsetAmount,
 }
 
+crate::screens::shared::mix_variants!(EntryFor { Vfo, Channel, ChannelFreq, Repeater, SplitTx, ScopeCentre, Setting(f), OffsetAmount });
+
 /// The settings that hold a frequency, each typed in this one entry box (MENU-31), and by the terminal's `set`
 /// with the same checks (TERM-12).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -57,6 +59,8 @@ pub enum FreqSet {
     RangeStart(u8),
     RangeEnd(u8),
 }
+
+crate::screens::shared::mix_variants!(FreqSet { Aprs, Pager, RangeStart(n), RangeEnd(n) });
 
 impl FreqSet {
     /// The settings among them (not a store's record): [`FreqSet::set`] without the store, for the terminal.
@@ -472,7 +476,7 @@ impl View for Entry {
     fn render(self, app: &mut App, lcd: &mut impl Panel, cx: &Cx<impl ChannelStore>) {
         let a = app.active;
         // What is typed, big, with a block cursor.
-        if app.dirty(R_TOP, Mix::new().h(&a).any(&self.to).h(&self.typed()).get()) {
+        if app.dirty(R_TOP, Mix::new().h(&a).h(&self.to).h(&self.typed()).get()) {
             ferrite_ui::canvas::banded(lcd, 0, 21, 240, 92, BG, |lcd| {
                 w::badge(lcd, 8, 26, a, true, BG);
                 let what = self.what();

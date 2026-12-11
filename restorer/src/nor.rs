@@ -131,7 +131,10 @@ impl Nor for Chip {
     }
 
     /// A busy wait: the restorer has one thread and nothing else to run.
-    async fn pause() {
+    fn pause() {
+        crate::hal::time::delay_ms_busy(1);
+    }
+    async fn pause_async() {
         crate::hal::time::delay_ms_busy(1);
     }
 }

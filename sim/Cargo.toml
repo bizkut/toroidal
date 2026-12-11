@@ -29,7 +29,7 @@ path = "src/bin/record.rs"
 
 [features]
 # The fake radio's answers to the terminal's bench commands (decision 151); the sims are user builds without it.
-bench = ["ferrite-core/bench", "ferrite-app/bench"]
+bench = ["ferrite-core/bench", "ferrite-app/bench", "ferrite-app/bench-extra"]
 
 [dependencies]
 ferrite-core.workspace = true

@@ -33,6 +33,8 @@ pub struct SlotCfg {
     pub split: bool,
 }
 
+crate::screens::shared::mix_fields!(SlotCfg { mode, narrow, rx_tone, tx_tone, offset, power, step, squelch, busy, reverse, split });
+
 impl SlotCfg {
     /// VFO-20: the mode carries the bandwidth. A record or saved state from before has FM with its narrow flag
     /// set for narrow FM: that reads as NFM. Afterwards narrow means NFM or NAM; AM keeps the wide filter.
@@ -433,6 +435,8 @@ pub enum Item {
     BusyLock,
     Reverse,
 }
+
+crate::screens::shared::mix_enum!(Item);
 
 /// Quick settings, in order (MENU-1); row 9 is "0 More".
 pub const QUICK: [Item; 10] = [

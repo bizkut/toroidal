@@ -14,6 +14,9 @@ std = []
 prof = []
 # Host tests: text the drawing cut off without being asked to ([`clipcheck`]); never in the radio's image.
 clipcheck = ["std"]
+# The channel-name fonts' pixels built in on the radio (ferrite#463): the reader and restorer images, which run
+# without Ferrite's SPI parts. The firmware reads them from the SPI flash (`names`).
+name-fonts = []
 
 [dependencies]
 ufmt.workspace = true

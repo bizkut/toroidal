@@ -18,7 +18,7 @@ pub enum After {
 
 async fn wait<N: Nor>(nor: &mut N) -> Result {
     while nor.busy()? {
-        N::pause().await;
+        N::pause_async().await;
     }
     Ok(())
 }
@@ -33,7 +33,7 @@ async fn crc<N: Nor>(nor: &mut N, addr: u32, len: u32) -> Result<u32> {
         c.update(&buf[..n]);
         at += n as u32;
         if at % 0x4000 == 0 {
-            N::pause().await; // a long read lets the other tasks run
+            N::pause_async().await; // a long read lets the other tasks run
         }
     }
     Ok(c.get())
@@ -100,7 +100,7 @@ pub async fn serve<N: Nor>(
 #[cfg(all(test, feature = "std"))]
 mod tests {
     use super::*;
-    use crate::block;
+    use crate::block_on;
     use crate::sim::SimFlash;
     use ferrite_core::layout::{SETTINGS, UPDATE_AREA, WRITABLE};
     use std::vec::Vec;
@@ -109,7 +109,7 @@ mod tests {
 
     fn ask(f: &mut SimFlash, p: &[u8]) -> (u8, Vec<u8>, After) {
         let mut out = [0u8; 240];
-        let (n, after) = block(serve(f, 4 << 20, &WRITABLE, UID, p, &mut out));
+        let (n, after) = block_on(serve(f, 4 << 20, &WRITABLE, UID, p, &mut out));
         (out[0], out[1..n].to_vec(), after)
     }
 
@@ -195,7 +195,8 @@ mod tests {
             self.left -= 1;
             Ok(true)
         }
-        async fn pause() {}
+        fn pause() {}
+        async fn pause_async() {}
     }
 
     /// BACKUP-7: an erase or program is answered only once the chip is done; a chip that fails answers `busy` to
@@ -205,15 +206,15 @@ mod tests {
         let mut out = [0u8; 240];
         let mut chip = Slow { f: SimFlash::new(), busy: 3, left: 0, polls: 0, dead: false };
         let at = SETTINGS.start;
-        let (n, _) = block(serve(&mut chip, 4 << 20, &WRITABLE, UID, &req(r::ERASE, at, &[]), &mut out));
+        let (n, _) = block_on(serve(&mut chip, 4 << 20, &WRITABLE, UID, &req(r::ERASE, at, &[]), &mut out));
         assert_eq!((n, out[0], chip.polls), (1, Status::Ok as u8, 4), "three polls busy, the fourth done");
-        block(serve(&mut chip, 4 << 20, &WRITABLE, UID, &req(r::PROGRAM, at, &[0x42; r::CHUNK]), &mut out));
+        block_on(serve(&mut chip, 4 << 20, &WRITABLE, UID, &req(r::PROGRAM, at, &[0x42; r::CHUNK]), &mut out));
         assert_eq!((out[0], chip.f.mem[at as usize], chip.polls), (Status::Ok as u8, 0x42, 8));
         chip.dead = true;
-        let n = block(start(&mut chip, 4 << 20, &WRITABLE, UID, &mut out));
+        let n = block_on(start(&mut chip, 4 << 20, &WRITABLE, UID, &mut out));
         assert_eq!((n, out[0]), (1, Status::Busy as u8));
         for p in [req(r::ERASE, at, &[]), req(r::PROGRAM, at, &[0; r::CHUNK]), req(r::CRC, at, &16u32.to_le_bytes())] {
-            let (n, after) = block(serve(&mut chip, 4 << 20, &WRITABLE, UID, &p, &mut out));
+            let (n, after) = block_on(serve(&mut chip, 4 << 20, &WRITABLE, UID, &p, &mut out));
             assert_eq!((n, out[0], after), (1, Status::Refused as u8, After::Next), "request {}", p[0]);
         }
     }

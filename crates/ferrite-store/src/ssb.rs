@@ -39,32 +39,32 @@ fn body_is<N: Nor>(f: &Flash<N>, p: &Patch) -> Result<bool> {
 }
 
 /// The region erased (blank sectors skipped): the old patch, if any, is gone from here on. 4 sectors at most.
-pub async fn erase<N: Nor>(f: &Flash<N>) -> Result {
+pub fn erase<N: Nor>(f: &Flash<N>) -> Result {
     for s in SSB_PATCH.clone().step_by(SECTOR as usize) {
         if !f.blank(s, SECTOR)? {
-            f.erase(s).await?;
+            f.erase(s)?;
         }
     }
     Ok(())
 }
 
 /// Patch bytes programmed at `off` into the erased region (never the header: [`seal`] writes it).
-pub async fn program<N: Nor>(f: &Flash<N>, off: u32, bytes: &[u8]) -> Result {
+pub fn program<N: Nor>(f: &Flash<N>, off: u32, bytes: &[u8]) -> Result {
     if BODY as u64 + off as u64 + bytes.len() as u64 > SSB_PATCH.end as u64 {
         return Err(NorError);
     }
-    f.program(BODY + off, bytes).await
+    f.program(BODY + off, bytes)
 }
 
 /// The header last, only once the bytes programmed check against `p` (length, framing, hash): a cut or a bad
 /// transfer leaves no header, so nothing half-written ever checks. Read back after.
-pub async fn seal<N: Nor>(f: &Flash<N>, p: Patch, source: u8) -> Result {
+pub fn seal<N: Nor>(f: &Flash<N>, p: Patch, source: u8) -> Result {
     let mut h = [0xFFu8; HEADER];
     f.raw_read(SSB_PATCH.start, &mut h)?;
     if h != [0xFF; HEADER] || HEADER as u32 + p.len > SSB_PATCH.end - SSB_PATCH.start || !body_is(f, &p)? {
         return Err(NorError);
     }
-    f.program(SSB_PATCH.start, &ssb::store_header(&p, source)).await?;
+    f.program(SSB_PATCH.start, &ssb::store_header(&p, source))?;
     match check(f)? {
         Some(have) if have == p => Ok(()),
         _ => Err(NorError),
@@ -73,15 +73,15 @@ pub async fn seal<N: Nor>(f: &Flash<N>, p: Patch, source: u8) -> Result {
 
 /// Writes `patch` with its header, unless the same patch is there already and checks (false). Refuses a patch
 /// whose bytes don't match `p` (length, framing, hash) before erasing anything.
-pub async fn install<N: Nor>(f: &Flash<N>, p: Patch, patch: &[u8], source: u8) -> Result<bool> {
+pub fn install<N: Nor>(f: &Flash<N>, p: Patch, patch: &[u8], source: u8) -> Result<bool> {
     if patch.len() as u32 != p.len || !ssb::records_ok(patch) || ferrite_core::sha256::sha256(patch) != p.sha {
         return Err(NorError);
     }
     if check(f)?.is_some_and(|have| have == p) {
         return Ok(false);
     }
-    erase(f).await?;
-    program(f, 0, patch).await?;
-    seal(f, p, source).await?;
+    erase(f)?;
+    program(f, 0, patch)?;
+    seal(f, p, source)?;
     Ok(true)
 }

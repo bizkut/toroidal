@@ -267,7 +267,7 @@ pub struct SimCore {
     /// 0 6 1 turned the sample's fix off (GPS-3: the fixed position or none stands in until it is on again).
     gps_off: bool,
     /// `--cut-restart` (decision 339): the store's writes queued as on the radio, and the next restart after a raw
-    /// write is a power cut: what the Storage task hadn't done yet is lost (the stamp, when Console sent it last).
+    /// write is a power cut: what the store writer hadn't done yet is lost (the stamp, when Console sent it last).
     cut_restart: bool,
 }
 
@@ -364,7 +364,7 @@ impl SimCore {
     }
 
     /// Decision 339's check for Ferrite Console (`--cut-restart`): the store's writes queued as on the radio (the
-    /// Storage task's turn at the start of each step), and the next restart after a raw write cuts the power, so a
+    /// store writer's turn at the start of each step), and the next restart after a raw write cuts the power, so a
     /// stamp queued by the link but not yet written is lost. One restart only; after it, writes are done at once.
     pub fn cut_next_restart(&mut self) {
         self.cut_restart = true;
@@ -758,7 +758,7 @@ impl SimCore {
         if self.ports.take_reboot() {
             self.restart(); // LINK-24: REBOOT's answer has gone out; the radio restarts
         }
-        // The Storage task's turn (`--cut-restart` only: the store's writes are done at once otherwise), after the
+        // The store writer's turn (`--cut-restart` only: the store's writes are done at once otherwise), after the
         // restart: what the link queued (in this step or fed before it) is still pending when the power goes.
         while let Some(j) = self.store.next_job() {
             ferrite_store::block(self.store.run(j));

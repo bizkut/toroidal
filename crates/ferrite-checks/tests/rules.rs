@@ -118,13 +118,15 @@ fn bench_is_a_feature() {
     let line = |name: &str| fw.lines().find(|l| l.starts_with(&format!("{name} = "))).unwrap_or_default().to_string();
     assert!(line("tx-bench").contains("\"bench\"") && line("bringup").contains("\"bench\""), "tx-bench and bringup are bench builds");
     assert!(!line("tx").contains("bench"), "the tx build a user installs has no bench commands");
+    assert!(!line("tx-bench").contains("bench-extra") && !line("bench").contains("bench-extra"), "TERM-38.1: tx-bench leaves bench-extra out");
     let mut on = Vec::new();
     walk(&root(), &mut |p| {
         if p.file_name().is_some_and(|n| n == "Cargo.toml") {
             let m = std::fs::read_to_string(p).unwrap_or_default();
             // Feature lists and dependency lines (`bench = false` on a [[bin]] is cargo's own benchmark switch).
             for l in m.lines().filter(|l| l.contains("bench") && !l.trim_start().starts_with('#') && l.trim() != "bench = false") {
-                let forwarding = l.starts_with("bench = [") || l.starts_with("tx-bench = [") || l.starts_with("bringup = [");
+                // TERM-38.1: `bench-extra` builds on `bench` and is itself only ever asked for by name
+                let forwarding = l.starts_with("bench = [") || l.starts_with("tx-bench = [") || l.starts_with("bringup = [") || l.starts_with("bench-extra = [");
                 if !forwarding || l.trim_start().starts_with("default") {
                     on.push(format!("{}: {l}", p.display()));
                 }

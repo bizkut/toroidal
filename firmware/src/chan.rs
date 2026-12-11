@@ -11,10 +11,9 @@ use crate::ring::Ring;
 use core::sync::atomic::{AtomicBool, AtomicI16, AtomicU16, AtomicU32, AtomicU8};
 #[cfg(feature = "bench")]
 use ferrite_core::msg::{DebugAns, DebugReq};
-use ferrite_core::msg::{GGA_MAX, DspCmd, GpsFix, GpsSky, LiveAll, RadioCmd, SameDecoded, StorageCmd};
+use ferrite_core::msg::{GGA_MAX, DspCmd, GpsFix, GpsSky, LiveAll, RadioCmd, SameDecoded};
 
 pub static RADIO: Channel<M, RadioCmd, 8> = Channel::new();
-pub static STORAGE: Channel<M, StorageCmd, 8> = Channel::new();
 pub static DSP: Channel<M, DspCmd, 4> = Channel::new();
 /// The terminal's BK4829 and SI4732 debug requests to the Radio task, and its answers (TERM-21): one at a time.
 /// A bench build's (TERM-38): every Radio task request is a bench command.

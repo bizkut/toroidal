@@ -151,6 +151,8 @@ pub struct Contacts {
     pub cur: Cursor,
 }
 
+crate::screens::shared::mix_fields!(Contacts { cur });
+
 const ALL: fn(u16) -> bool = |_| true;
 
 /// A message to `call`: compose with it as the recipient.

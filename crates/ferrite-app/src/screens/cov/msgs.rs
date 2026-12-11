@@ -143,6 +143,40 @@ fn multitap_keys() {
     assert_eq!(draft(&t).len(), 67);
 }
 
+/// KEY-12 (ferrite#466: Compose on text entry's multi-tap step): a key tapped again goes round its letters and
+/// back to the first; on the recipient 1 types only "-" and 1, round again, and letters are capitals.
+#[test]
+fn multitap_goes_round() {
+    let mut t = T::new();
+    t.app.set.predictive = false;
+    compose(&mut t, b"VE3KPW-9", b"");
+    for _ in 0..5 {
+        t.tap(Key::Digit(2)); // a b c 2 a
+    }
+    assert_eq!(draft(&t), "a");
+    t.wait(1100);
+    for _ in 0..12 {
+        t.tap(Key::Digit(1)); // . , ? ! ' / - @ : + 1, then . again
+    }
+    assert_eq!(draft(&t), "a.");
+    t.tap(Key::Up); // the recipient
+    for _ in 0..4 {
+        t.tap(Key::Exit);
+    }
+    t.wait(1100);
+    let to = |t: &T| t.s.draft().to;
+    t.tap(Key::Digit(1));
+    assert_eq!(to(&t).as_bytes(), b"VE3K-");
+    t.tap(Key::Digit(1));
+    assert_eq!(to(&t).as_bytes(), b"VE3K1");
+    t.tap(Key::Digit(1));
+    assert_eq!(to(&t).as_bytes(), b"VE3K-");
+    t.wait(1100);
+    t.tap(Key::Digit(0)); // " 0": only the 0, a second tap stays on it
+    t.tap(Key::Digit(0));
+    assert_eq!(to(&t).as_bytes(), b"VE3K-0");
+}
+
 /// APRS-17.8: V/M in compose sends a beacon (asked of the APRS task); the draft stays.
 #[test]
 fn vm_in_compose_is_a_beacon() {

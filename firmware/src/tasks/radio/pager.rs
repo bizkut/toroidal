@@ -33,7 +33,7 @@ impl Radio {
     /// and the modem set up again where the transmission ended. Pages go to the UI task as the DSP task's did
     /// ([`crate::tasks::dsp::PAGES`]).
     pub(super) fn pager_tick(&mut self, now: u32) {
-        #[cfg(feature = "bench")]
+        #[cfg(feature = "bench-extra")]
         if self.fsk.is_some() {
             return; // TERM-43: the bench's modem test has the modem meanwhile
         }
@@ -103,7 +103,7 @@ impl Radio {
 
     /// TERM-43's `fsk` run ended (`fsk_stop`): its set-up and its `fsk off` left the modem as the pager didn't, so
     /// the pager sets it up again next tick (without this it stayed deaf until slot C retuned).
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "bench-extra")]
     pub(super) fn pager_after_fsk(&mut self) {
         self.pager.left = 0;
         if let Some(n) = self.pager.chip {

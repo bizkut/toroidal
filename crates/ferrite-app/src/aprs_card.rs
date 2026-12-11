@@ -32,6 +32,8 @@ pub struct Row {
     pub right: Buf<16>,
 }
 
+crate::screens::shared::mix_fields!(Row { call, age, right });
+
 /// The card's texts.
 pub struct AprsCard {
     pub holder: Holder,

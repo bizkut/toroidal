@@ -672,6 +672,9 @@ pub struct TxRefused {
     pub slot: u8,
 }
 
+crate::screens::shared::mix_fields!(TxRefused { why, slot });
+crate::screens::shared::mix_enum!(Refusal);
+
 impl View for TxRefused {
     fn name(self) -> &'static str {
         "Transmit refused"
@@ -812,7 +815,7 @@ impl View for TxRefused {
         // Keyed on its text, not only the refusal: the frequency can move while it's up (broadcast FM's station).
         let fx = fix(app, self.why);
         let (path, name) = fx.map_or(("", ""), |(p, n, _)| (p, n));
-        if !app.dirty(1, Mix::new().any(&self).b(a.as_bytes()).b(more).b(path.as_bytes()).b(name.as_bytes()).get()) {
+        if !app.dirty(1, Mix::new().h(&self).b(a.as_bytes()).b(more).b(path.as_bytes()).b(name.as_bytes()).get()) {
             return;
         }
         lcd.fill(0, w::SBAR_H, 240, w::HINT_Y - w::SBAR_H, BG);

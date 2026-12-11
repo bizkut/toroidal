@@ -45,6 +45,8 @@ pub enum State {
     Ready,
 }
 
+crate::screens::shared::mix_enum!(State);
+
 /// Local's members, nearest first, and what they were found for. 120 bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Local {
@@ -60,6 +62,8 @@ pub struct Local {
     seen: u32,
     seen_at: u32,
 }
+
+crate::screens::shared::mix_fields!(Local { nums, n, state, km, at, ver, seen, seen_at });
 
 impl Local {
     pub const OFF: Local = Local { nums: [0; LOCAL_MAX], n: 0, state: State::Off, km: 0, at: Pos { lat: 0, lon: 0 }, ver: 0, seen: 0, seen_at: 0 };

@@ -4,8 +4,9 @@
 //! Who does what:
 //! - The UI task makes the store, mounts it before the boot screen (the callsign and owner card are in the
 //!   settings) and reads records on demand, straight from the chip (short reads, about 0.1 ms each).
-//! - Every write goes to the store's queue; the Storage task carries it out. Programs and erases are started
-//!   and then waited for on a timer, so the UI runs meanwhile and never waits for an erase.
+//! - Every write goes to the store's queue; the main loop carries it out between two polls of the tasks (SAFE-8.6).
+//!   Programs and erases are started and then waited for on a 1 ms timer while the main loop polls the tasks,
+//!   so the UI runs meanwhile and never waits for an erase.
 //! - A UI read while the chip is busy suspends the program or erase (W25Q Erase/Program Suspend, 0x75), reads,
 //!   and resumes it (0x7A), on a Winbond or Zbit chip only (SAFE-1.3: makers put the suspend flag in different
 //!   places, and stock never suspends); on any other chip the read waits for the program or erase to end, as stock does. The
@@ -16,7 +17,10 @@
 //! `w25q` driver, then driven directly for the suspend, which that driver doesn't have.
 
 use crate::bus::{BusyDelay, Flash};
+use core::cell::Cell;
+use core::sync::atomic::{AtomicU8, Ordering::Relaxed};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::blocking_mutex::CriticalSectionMutex;
 use embassy_sync::once_lock::OnceLock;
 use embassy_sync::signal::Signal;
 use embassy_time::Timer;
@@ -205,7 +209,13 @@ impl Nor for Chip {
         Ok(busy)
     }
 
-    async fn pause() {
+    /// SAFE-8.6: the store's work runs in the main loop; its wait polls the tasks there for 1 ms.
+    fn pause() {
+        crate::thread_pause();
+    }
+
+    /// The restore's (the Link task's), which stays a future.
+    async fn pause_async() {
         Timer::after_millis(1).await;
     }
 }
@@ -214,19 +224,18 @@ impl Nor for Chip {
 /// heard list and messages, the callsign, and the GPS.
 pub type Store = FlashStore<Chip, RadioData>;
 
-/// The store for the UI and Storage tasks.
+/// The store for the thread-mode tasks and the main loop's store work (SAFE-8.6).
 pub struct Shared(pub &'static Store);
-// SAFETY: the store is touched only by the UI and Storage tasks, which both run on the thread-mode executor:
-// one at a time, switching only at an await, and the store holds no borrow across an await.
+// SAFETY: the store is touched only in thread mode: by the thread executor's tasks (one at a time, switching only
+// at an await) and by the main loop's store work between polls, whose flash waits poll those tasks; the store holds
+// no borrow across an await or a wait, so a task polled inside a wait sees it whole (SAFE-8.6).
 unsafe impl Sync for Shared {}
 unsafe impl Send for Shared {}
 
-/// Set once the UI task has made the store; the Storage task waits for it.
+/// Set once the UI task has made the store; the main loop's store work starts then.
 pub static STORE: OnceLock<Shared> = OnceLock::new();
-/// Writes are queued: the Storage task has work.
-pub static WAKE: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 
-/// Starts the flash and makes the store (not mounted yet: the caller awaits `mount_async`); the chip's JEDEC ID
+/// Starts the flash and makes the store (not mounted yet: the caller awaits `mount_now`); the chip's JEDEC ID
 /// and size, or None when it didn't answer (the self-test's SPI flash check).
 #[inline(never)] // SBAR-23: the store is built on this frame's stack before it moves to its static
 pub fn make() -> (Option<(u32, u32)>, &'static Store) {
@@ -268,12 +277,79 @@ pub fn part_read(addr: u32, buf: &mut [u8]) -> bool {
     STORE.try_get().is_some_and(|s| s.0.part_read(addr, buf))
 }
 
-/// Tells the Storage task about queued writes.
-pub fn wake(store: &Store) {
-    if store.has_jobs() {
-        WAKE.signal(());
+/// What the UI task asks the main loop to run in the store, as they wait on the flash (SAFE-8.6): the mount, the
+/// calibration check, the SSB patch's install. The UI task awaits the answer's signal.
+const ASK_MOUNT: u8 = 1;
+const ASK_CAL: u8 = 2;
+static ASK: AtomicU8 = AtomicU8::new(0);
+static MOUNTED: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+static CAL: Signal<CriticalSectionRawMutex, ferrite_core::txcal::CalCrc> = Signal::new();
+type SsbArgs = Option<(ferrite_core::ssb::Patch, &'static [u8])>;
+static SSB_ARGS: CriticalSectionMutex<Cell<SsbArgs>> = CriticalSectionMutex::new(Cell::new(None));
+/// None: the install failed (no store type in the signal's: memory.x would put its code in the slow flash, and LLVM
+/// can hand that one copy to an interrupt handler's identical code).
+static SSB: Signal<CriticalSectionRawMutex, Option<bool>> = Signal::new();
+
+/// Mounts the store (the main loop does it, SAFE-8.6).
+pub async fn mount() {
+    ASK.fetch_or(ASK_MOUNT, Relaxed);
+    MOUNTED.wait().await
+}
+
+/// CAL-7: the calibration sector's CRC against the recorded one (the main loop does it, SAFE-8.6).
+pub async fn check_cal() -> ferrite_core::txcal::CalCrc {
+    ASK.fetch_or(ASK_CAL, Relaxed);
+    CAL.wait().await
+}
+
+/// BOOT-9: the SSB patch installed from the flasher's copy (the main loop does it, SAFE-8.6).
+pub async fn ssb_install(p: ferrite_core::ssb::Patch, patch: &'static [u8]) -> ferrite_store::Result<bool> {
+    SSB_ARGS.lock(|c| c.set(Some((p, patch))));
+    SSB.wait().await.ok_or(NorError)
+}
+
+/// SAFE-8.6: one piece of the store's work, on the main loop's own stack between two polls of the tasks: a request
+/// of the UI task's, or one queued write. The flash's waits poll the tasks from inside (`crate::thread_pause`), so
+/// this is the only caller of anything that waits on the chip (stackcheck checks it). False when there was nothing.
+#[inline(never)]
+pub fn work() -> bool {
+    let Some(s) = STORE.try_get() else { return false };
+    let store = s.0;
+    // SAFE-8.4: a write's hang names the store
+    let mark = || crate::restart::mark_task(ferrite_core::hangmark::task::STORAGE, ferrite_core::hangmark::WORK);
+    if ASK.load(Relaxed) != 0 || SSB_ARGS.lock(|c| c.get().is_some()) {
+        mark();
+        asks(store);
+        return true;
+    }
+    match store.next_job() {
+        Some(job) => {
+            mark();
+            store.run(job);
+            true
+        }
+        None => false,
     }
 }
+
+/// The UI task's requests (boot, and CAL-20's check), out of `work`'s frame: the write path's stack stays short.
+#[inline(never)]
+fn asks(store: &'static Store) {
+    let ask = ASK.swap(0, Relaxed);
+    if ask & ASK_MOUNT != 0 {
+        store.mount_now();
+        MOUNTED.signal(());
+    }
+    if ask & ASK_CAL != 0 {
+        CAL.signal(store.check_cal());
+    }
+    if let Some((p, patch)) = SSB_ARGS.lock(|c| c.take()) {
+        SSB.signal(store.ssb_install(p, patch, ferrite_core::ssb::SOURCE_FLASHER).ok());
+    }
+}
+
+/// The store's wait asks `crate::ticker` for its 1 ms.
+pub static TICK: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 
 /// The radio-wide settings the UI borrows for good (`App::new`): the defaults, then what the store holds
 /// ([`ferrite_store::FlashStore::load_settings`]). Once only.

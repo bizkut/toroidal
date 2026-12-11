@@ -1,6 +1,6 @@
 //! Drawing straight to a panel (no frame buffer): fills, frames, 1-bit text, 4-bit anti-aliased text and
 //! masks. Every `Panel` gets these methods. Mirrors fw/drivers/gfx.c.
-use crate::font4::{rle_row, Font4, Glyph4, Mask4, MaskRows};
+use crate::font4::{rle_row, Font4, Glyph4, Mask4, MaskRows, Win};
 use crate::panel::{Panel, H, W};
 
 pub const fn rgb565(r: u8, g: u8, b: u8) -> u16 {
@@ -107,6 +107,8 @@ const RLE_W: usize = 64;
 /// The characters of a line in a run-length encoded font that keep their place in their glyph's rows; any after
 /// them decode their glyph from the top for each row (slower, same pixels). The big fonts draw 16 at most.
 const RLE_CHARS: usize = 32;
+/// The most bytes one glyph of a font on the SPI part takes (a test checks it).
+pub(crate) const GLYPH_MAX: usize = 256;
 
 fn nib(bits: &[u8], k: usize) -> u8 {
     let b = bits[k >> 1];
@@ -119,7 +121,17 @@ pub fn text4_width(s: &[u8], f: &Font4) -> i32 {
 
 /// A glyph's first and last columns with any ink (the fonts store whole cells, blank columns included).
 fn glyph_cols(f: &Font4, g: &Glyph4) -> Option<(i32, i32)> {
-    let bits = &f.bits[g.off as usize..];
+    // a font on the SPI part (ferrite#463): the glyph's rows read in one go (a test bounds a glyph's bytes)
+    let mut tmp = [0u8; GLYPH_MAX];
+    let bits = match f.spi {
+        Some(sb) if crate::names::from_part(f) => {
+            let at = sb.at + g.off as u32;
+            let n = (sb.at + sb.len).saturating_sub(at).min(GLYPH_MAX as u32) as usize;
+            let n = if crate::names::read(at, &mut tmp[..n]) { n } else { 0 };
+            &tmp[..n]
+        }
+        _ => &f.bits[g.off as usize..],
+    };
     let (w, h) = (g.w as usize, g.h as usize);
     let mut any = [0u8; RLE_W];
     if f.rle {
@@ -162,7 +174,8 @@ pub struct RleAt {
 /// One pixel row of a line of text, the pen starting at x, into `line` (its pixels from x0 on): the strongest ink
 /// of the glyphs over each pixel, through `lut`. Not generic: the same code for every panel.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn text_row(line: &mut [u16], lut: &[u16; 16], s: &[u8], f: &Font4, x: i32, x0: i32, baseline: i32, row: i32, rle: &mut RleAt) {
+#[inline(never)]
+pub(crate) fn text_row(line: &mut [u16], lut: &[u16; 16], s: &[u8], f: &Font4, x: i32, x0: i32, baseline: i32, row: i32, rle: &mut RleAt, mut win: Option<&mut Win>) {
     let n = line.len();
     let x1 = x0 + n as i32;
     let mut cov = [0u8; W as usize];
@@ -177,7 +190,16 @@ pub(crate) fn text_row(line: &mut [u16], lut: &[u16; 16], s: &[u8], f: &Font4, x
             crate::prof::count(crate::prof::ROWS_DECODED, (gy + 1 - d).max(0) as u32);
             crate::prof::count(crate::prof::ROWS_DRAWN, 1);
             while d <= gy {
-                rle_row(&f.bits[g.off as usize..], &mut p, w, &mut grow);
+                match win.as_deref_mut() {
+                    // a font on the SPI part (ferrite#463): the row from the character's window, the rows to this
+                    // one and the band's after it left to decode
+                    Some(win) => {
+                        let left = (g.h as i32 - d) as usize;
+                        let rows = ((gy - d) as usize + win.rows as usize).min(left);
+                        win.decode(f, k, g, &mut p, (rows, left), w, &mut grow, crate::names::read);
+                    }
+                    None => rle_row(&f.bits[g.off as usize..], &mut p, w, &mut grow),
+                }
                 d += 1;
             }
             if k < RLE_CHARS {
@@ -204,6 +226,19 @@ pub(crate) fn text_row(line: &mut [u16], lut: &[u16; 16], s: &[u8], f: &Font4, x
     }
     for (px, &c) in line.iter_mut().zip(&cov[..n]) {
         *px = lut[c as usize];
+    }
+}
+
+/// Rows y0..y1 of a line in a font on the SPI part (ferrite#463), each pushed through `push`: the glyph windows
+/// live in this frame alone (not inlined into each panel's copy of [`Gfx::text4_rows_at`]).
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn text_rows_part(line: &mut [u16], lut: &[u16; 16], s: &[u8], f: &Font4, (x, x0, baseline): (i32, i32, i32), (y0, y1): (i32, i32), at: &mut RleAt, push: &mut dyn FnMut(&[u16])) {
+    let mut win = Win::default();
+    for row in y0..y1 {
+        win.rows = (y1 - row) as u16;
+        text_row(line, lut, s, f, x, x0, baseline, row, at, Some(&mut win));
+        push(line);
     }
 }
 
@@ -363,6 +398,7 @@ pub trait Gfx: Panel {
     #[allow(clippy::too_many_arguments)]
     #[doc(hidden)]
     fn text4_rows_at(&mut self, x: i32, baseline: i32, s: &[u8], f: &'static Font4, fg: u16, bg: u16, y0: i32, y1: i32, at: &mut RleAt) -> i32 {
+        let f = crate::names::usable(f); // UPD-31: a name font without its SPI part draws in UI_15B
         let w = text4_width(s, f);
         #[cfg(feature = "clipcheck")]
         if !s.is_empty() && (x < 0 || x + w > W) {
@@ -395,9 +431,13 @@ pub trait Gfx: Panel {
             return w; // LINK-19.5: the listener reads the text; nothing to paint
         }
         let t0 = crate::prof::now();
-        for row in y0..y1 {
-            text_row(&mut line[..n], &lut, s, f, x, x0, baseline, row, at);
-            self.push_buf(&line[..n]);
+        if crate::names::from_part(f) {
+            text_rows_part(&mut line[..n], &lut, s, f, (x, x0, baseline), (y0, y1), at, &mut |l| self.push_buf(l));
+        } else {
+            for row in y0..y1 {
+                text_row(&mut line[..n], &lut, s, f, x, x0, baseline, row, at, None);
+                self.push_buf(&line[..n]);
+            }
         }
         crate::prof::add(if f.rle { crate::prof::BIG } else { crate::prof::TEXT }, t0);
         w

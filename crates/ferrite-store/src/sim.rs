@@ -241,7 +241,8 @@ impl Nor for SimFlash {
         if self.dead { Err(NorError) } else { Ok(false) }
     }
 
-    async fn pause() {}
+    fn pause() {}
+    async fn pause_async() {}
 }
 
 #[cfg(test)]

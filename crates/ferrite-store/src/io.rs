@@ -1,7 +1,7 @@
 //! The flash as the store uses it: reads that see a write in progress the way it will end, and programs and
 //! erases that wait for the chip without holding it.
 //!
-//! On the radio the UI reads channel records while the Storage task writes. Two windows would show it bytes
+//! On the radio the UI reads channel records while the store writer writes. Two windows would show it bytes
 //! that are neither old nor new, so reads look elsewhere for them:
 //! - a record programmed into erased bytes: the record itself, from RAM ([`Flash::program_record`]);
 //! - a sector being erased and copied back from a scratch sector: the scratch copy, or erased bytes when
@@ -105,15 +105,15 @@ impl<N: Nor> Flash<N> {
 
     /// Until the chip is idle, or [`WAIT_MAX`] pauses (about 3 s on the radio, several times the slowest sector
     /// erase): a chip that never clears BUSY (a stuck part, or MISO reading 0xFF) fails the write instead of
-    /// holding the Storage task, or the boot's mount, for ever.
-    async fn wait(&self) -> Result {
+    /// holding the store writer, or the boot's mount, for ever.
+    fn wait(&self) -> Result {
         let mut n = 0;
         while self.nor.borrow_mut().busy()? {
             n += 1;
             if n > WAIT_MAX {
                 return Err(crate::NorError);
             }
-            N::pause().await;
+            N::pause();
         }
         Ok(())
     }
@@ -144,21 +144,21 @@ impl<N: Nor> Flash<N> {
     }
 
     /// Programs `data` at `addr` (erased bytes), page by page; all-erased pieces are skipped.
-    pub async fn program(&self, addr: u32, data: &[u8]) -> Result {
+    pub fn program(&self, addr: u32, data: &[u8]) -> Result {
         self.mark(addr, data.len());
-        let r = self.program_pages(addr, data).await;
+        let r = self.program_pages(addr, data);
         self.mark(addr, data.len());
         r
     }
 
-    async fn program_pages(&self, addr: u32, data: &[u8]) -> Result {
+    fn program_pages(&self, addr: u32, data: &[u8]) -> Result {
         let mut a = addr;
         let mut rest = data;
         while !rest.is_empty() {
             let n = ((PAGE - a % PAGE) as usize).min(rest.len());
             if rest[..n].iter().any(|&b| b != 0xFF) {
                 self.nor.borrow_mut().start_program(a, &rest[..n])?;
-                self.wait().await?;
+                self.wait()?;
                 self.verify(a, &rest[..n])?; // SAFE-1.4
             }
             a += n as u32;
@@ -167,12 +167,12 @@ impl<N: Nor> Flash<N> {
         Ok(())
     }
 
-    pub async fn erase(&self, addr: u32) -> Result {
+    pub fn erase(&self, addr: u32) -> Result {
         self.mark(addr, 1);
         self.nor.borrow_mut().start_erase(addr)?;
         // SAFE-1.4: no blank check here (4 KB read back each erase, Alex Nov 19, 2026: speed): an erase that didn't
         // take fails the program after it, whose read-back can't match (a program only clears bits).
-        let r = self.wait().await;
+        let r = self.wait();
         self.mark(addr, 1);
         r
     }
@@ -192,18 +192,18 @@ impl<N: Nor> Flash<N> {
     }
 
     /// Erases a sector that readers should see as erased from the start (settings reset).
-    pub async fn erase_blanked(&self, addr: u32) -> Result {
+    pub fn erase_blanked(&self, addr: u32) -> Result {
         self.redirect.set(Some((addr, None)));
-        let r = self.erase(addr).await;
+        let r = self.erase(addr);
         self.redirect.set(None);
         r
     }
 
     /// Programs a record (up to 64 bytes) into erased bytes; readers see it whole meanwhile.
-    pub async fn program_record(&self, addr: u32, rec: &[u8]) -> Result {
+    pub fn program_record(&self, addr: u32, rec: &[u8]) -> Result {
         self.pend.borrow_mut()[..rec.len()].copy_from_slice(rec);
         self.pending.set(Some((addr, rec.len())));
-        let r = self.program(addr, rec).await;
+        let r = self.program(addr, rec);
         self.pending.set(None);
         r
     }
@@ -232,13 +232,13 @@ impl<N: Nor> Flash<N> {
     }
 
     /// Copies `len` bytes from `from` to `to` (erased).
-    pub async fn copy(&self, from: u32, to: u32, len: u32) -> Result {
+    pub fn copy(&self, from: u32, to: u32, len: u32) -> Result {
         let mut buf = [0u8; PAGE as usize];
         let mut off = 0;
         while off < len {
             let n = (len - off).min(PAGE) as usize;
             self.raw_read(from + off, &mut buf[..n])?;
-            self.program(to + off, &buf[..n]).await?;
+            self.program(to + off, &buf[..n])?;
             off += n as u32;
         }
         Ok(())
@@ -285,7 +285,8 @@ mod wait_tests {
             self.polls += 1;
             Ok(true)
         }
-        async fn pause() {}
+        fn pause() {}
+        async fn pause_async() {}
     }
 
     /// A stuck BUSY fails the erase and the program after WAIT_MAX polls; nothing waits for ever.
@@ -317,7 +318,8 @@ mod wait_tests {
         fn busy(&mut self) -> Result<bool> {
             Ok(false)
         }
-        async fn pause() {}
+        fn pause() {}
+        async fn pause_async() {}
     }
 
     /// SAFE-1.4: a program that didn't take fails, though the chip said done (a user's radio, Nov 19, 2026: writes
@@ -361,8 +363,6 @@ mod wait_tests {
 mod read_tests {
     use super::*;
     use crate::sim::SimFlash;
-    use core::future::Future;
-    use core::task::{Context, Poll, Waker};
     use ferrite_core::layout::CHANNELS;
 
     /// The simulated chip with an erase that lands only after two busy polls, and a pause that yields once: an
@@ -394,11 +394,17 @@ mod read_tests {
             }
             Ok(false)
         }
-        async fn pause() {
-            let mut once = false;
-            core::future::poll_fn(|_| if core::mem::replace(&mut once, true) { Poll::Ready(()) } else { Poll::Pending }).await
+        fn pause() {
+            let h = HOOK.with(|h| h.get());
+            if let Some(h) = h {
+                // SAFETY: set and cleared inside the test below, around the one call
+                unsafe { (*h)() };
+            }
         }
+        async fn pause_async() {}
     }
+
+    thread_local! { static HOOK: Cell<Option<*mut dyn FnMut()>> = const { Cell::new(None) }; }
 
     /// A sector being erased for the reset reads as erased from the start, while the chip still holds the old
     /// bytes; once the erase lands both agree.
@@ -408,14 +414,21 @@ mod read_tests {
         let mut chip = SimFlash::new();
         chip.mem[s as usize..s as usize + 64].fill(0x12);
         let f = Flash::new(Late { f: chip, erase: None, polls: 0 });
-        let mut cx = Context::from_waker(Waker::noop());
-        let mut fut = core::pin::pin!(f.erase_blanked(s));
-        assert!(fut.as_mut().poll(&mut cx).is_pending());
-        let (mut seen, mut raw) = ([0u8; 16], [0u8; 16]);
-        f.read(s + 8, &mut seen).unwrap();
-        f.raw_read(s + 8, &mut raw).unwrap();
-        assert_eq!((seen, raw), ([0xFF; 16], [0x12; 16]), "the reader sees it erased, the chip not yet");
-        while fut.as_mut().poll(&mut cx).is_pending() {}
+        let mut seen_at_pause = 0;
+        let mut look = || {
+            let (mut seen, mut raw) = ([0u8; 16], [0u8; 16]);
+            f.read(s + 8, &mut seen).unwrap();
+            f.raw_read(s + 8, &mut raw).unwrap();
+            assert_eq!((seen, raw), ([0xFF; 16], [0x12; 16]), "the reader sees it erased, the chip not yet");
+            seen_at_pause += 1;
+        };
+        let p: *mut (dyn FnMut() + '_) = &mut look;
+        // SAFETY: cleared before `look` ends
+        HOOK.with(|h| h.set(Some(unsafe { core::mem::transmute::<*mut (dyn FnMut() + '_), *mut (dyn FnMut() + 'static)>(p) })));
+        f.erase_blanked(s).unwrap();
+        HOOK.with(|h| h.set(None));
+        assert!(seen_at_pause >= 2);
+        let mut raw = [0u8; 16];
         f.raw_read(s + 8, &mut raw).unwrap();
         assert_eq!(raw, [0xFF; 16]);
     }

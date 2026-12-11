@@ -240,23 +240,6 @@ fn read_calibration(store: &store::Store, flash: bool, cal_ok: bool, mcu_ok: boo
     if read { Gauge::parse(&b) } else { Gauge::defaults() }
 }
 
-/// SBAR-23: a future polled from a function never inlined, so its locals (a start-up step's buffers) live in that
-/// frame while it runs, not in the UI task's frame for the whole power-on.
-struct OwnFrame<F>(F);
-
-impl<F: core::future::Future> core::future::Future for OwnFrame<F> {
-    type Output = F::Output;
-    #[inline(never)]
-    fn poll(self: core::pin::Pin<&mut Self>, cx: &mut core::task::Context<'_>) -> core::task::Poll<F::Output> {
-        // SAFETY: a plain projection to the only field, which is never moved out of the pinned wrapper.
-        unsafe { self.map_unchecked_mut(|s| &mut s.0) }.poll(cx)
-    }
-}
-
-fn own_frame<F: core::future::Future>(f: F) -> OwnFrame<F> {
-    OwnFrame(f)
-}
-
 /// DISP-27: the ST7789's wait after sleep out before drawing, and between sleep in and sleep out.
 const PANEL_SLEEP_MS: u32 = 120;
 /// DISP-32: how often an awake panel's mode registers (colour format, orientation, inversion), with sleep out and
@@ -332,12 +315,12 @@ pub async fn task() {
         Check { label: "Calibration", value: "", state: State::Pending },
     ];
     // The store: mounted before the boot screen, as the settings (callsign, owner card: BOOT-9, MENU 0 7 3 3)
-    // are in it. A first boot formats the chip here (about a second, once). Its writes go to the Storage task.
+    // are in it. A first boot formats the chip here (about a second, once). Its writes go to the store writer.
     // The bring-up build never mounts it: nothing on the chip is taken as ours or written, and the settings
     // are the defaults, in RAM for this power-on.
     let (flash, store) = store::make();
     if !cfg!(feature = "bringup") {
-        own_frame(store.mount_async()).await;
+        store::mount().await;
         // APRS-4: the heard list from its stored rows (their times unknown until GPS time: the GPS task gives
         // them again then).
         store.heard_rows(ferrite_app::aprs::HEARD_MAX as usize, &mut |s, seq| store.extra.aprs.restore(&s, seq, now_ms() / 1000));
@@ -364,7 +347,7 @@ pub async fn task() {
         && cal.iter().any(|&b| b != 0);
     check(CHECK_CAL, cal_ok);
     // CAL-7: the sector's CRC against the one the layout header recorded (recorded on the first boot that checks).
-    let cal_crc = if cal_ok && !cfg!(feature = "bringup") { own_frame(store.check_cal()).await } else { ferrite_core::txcal::CalCrc::Unknown };
+    let cal_crc = if cal_ok && !cfg!(feature = "bringup") { store::check_cal().await } else { ferrite_core::txcal::CalCrc::Unknown };
     bringup::line(match cal_crc {
         ferrite_core::txcal::CalCrc::Same => b"calibration crc: same as recorded",
         ferrite_core::txcal::CalCrc::Recorded => b"calibration crc: recorded now",
@@ -507,7 +490,7 @@ pub async fn task() {
         (Some((p, patch)), false) => {
             // BOOT-9 (decision 215): an install that takes a while is named on the boot screen, still up; one that
             // finds the patch already there is over in a moment and shows nothing.
-            let mut install = core::pin::pin!(own_frame(store.ssb_install(p, patch, ferrite_core::ssb::SOURCE_FLASHER)));
+            let mut install = core::pin::pin!(store::ssb_install(p, patch));
             let r = match select(&mut install, Timer::after_millis(300)).await {
                 Either::First(r) => r,
                 Either::Second(()) => {
@@ -690,7 +673,7 @@ pub async fn task() {
         // CAL-20: the owner accepted the calibration as it is now: checked again, the Radio task given it, About told.
         match store.take_cal_accepted() {
             Some(true) => {
-                let crc = own_frame(store.check_cal()).await;
+                let crc = store::check_cal().await;
                 read_calibration(store, flash.is_some(), cal_ok, mcu_ok, crc);
                 dev.selftest.cal = cal_state();
                 (dev.selftest.cal_fault, dev.selftest.cal_at) = cal_fault();
@@ -894,13 +877,12 @@ pub async fn task() {
                 // stock bootloader listens for the updater first, as after hwtest's `reboot`.
                 send_shutdown(&mut app, &mut held).await;
                 store.flush(&app);
-                store::wake(store);
                 let t = Instant::now();
                 let most = Duration::from_secs(if store.raw() { 15 } else { 3 });
                 // PWR-17.1: a save already under way made the flush wait: flushed again once it is done
                 while (!store.idle() || store.unsaved(&app)) && t.elapsed() < most {
-                    if store.unsaved(&app) && store.flush(&app) {
-                        store::wake(store);
+                    if store.unsaved(&app) {
+                        store.flush(&app);
                     }
                     Timer::after_millis(10).await;
                 }
@@ -1065,14 +1047,13 @@ pub async fn task() {
         // `held`), in order, and goes on the next turn (every 10 ms meanwhile).
         to_radio(&mut app, &mut held);
         // Channel writes (save as channel, the channel editor, the browser) and the settings and slots (2 s after
-        // their last change) queue for the Storage task.
+        // their last change) queue for the store writer.
         while let Some(w) = app.pop_write() {
             store.apply(w);
         }
         if house {
             store.autosave(now_ms(), &app); // PWR-26.15: its 2 s delay doesn't need more
         }
-        store::wake(store);
         // PWR-17: the power switch off (PE0 high, twice 50 ms apart): "Saving...", the radio off, the pending
         // writes, then the power hold released; if the switch is back on by then, a reset, as stock does.
         // Auto power off (0 7 8) runs out like the switch going off.
@@ -1100,14 +1081,13 @@ pub async fn task() {
                 }
                 // Everything queued, then the settings, written before the power goes (at most 3 s).
                 store.flush(&app);
-                store::wake(store);
                 power_log("saving");
                 let t = Instant::now();
                 // PWR-17.1: a save already under way refused the flush (the settings changed since, in the last
                 // seconds before the switch went off): flushed again once it is done, within the same 3 s
                 while (!store.idle() || store.unsaved(&app)) && t.elapsed() < Duration::from_secs(3) {
-                    if store.unsaved(&app) && store.flush(&app) {
-                        store::wake(store);
+                    if store.unsaved(&app) {
+                        store.flush(&app);
                     }
                     Timer::after_millis(10).await;
                 }

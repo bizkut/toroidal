@@ -38,6 +38,10 @@ bringup = ["bench"]
 # `rx both`, `mic`, the raw GPS sends and the Bluetooth queries. In the bring-up and tx-bench builds; the receive and
 # tx builds a user installs leave them out (their terminal says "not in this build").
 bench = ["ferrite-core/bench", "ferrite-core/lean", "ferrite-app/bench", "ferrite-radio/bench", "ferrite-ui/prof", "cable-log", "line-cmds"]
+# The bench tests no tool in tools/ calls (TERM-38.1): `fsk` (TERM-43) and `synthfsk` (TERM-45), the BK4829 modem
+# and 4FSK experiments. Not in tx-bench or bringup, which must fit in 948 KB (ferrite#523); a special bench build adds
+# them: `tools/mkbtf.sh tx-bench bench-extra`.
+bench-extra = ["bench", "ferrite-core/bench-extra", "ferrite-app/bench-extra"]
 # The line commands (decision 347): bench builds only; a user build's Console uses the binary records.
 line-cmds = ["ferrite-app/line-cmds"]
 # The cable log (TERM-28): bench builds only (Alex, Nov 3, 2026); without it `bringup::line`/`linef` compile to

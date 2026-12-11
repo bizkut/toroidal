@@ -69,21 +69,8 @@ pub(crate) const ARROWS_LR: &str = "\x1b\x1a";
 pub(crate) const ARROWS_UD: &str = "\x18\x19";
 pub(crate) const ARROWS_4: &str = "\x1b\x18\x19\x1a";
 
-/// FNV-1a, for region hashes.
-struct Fnv(u32);
-impl Hasher for Fnv {
-    fn finish(&self) -> u64 {
-        self.0 as u64
-    }
-    fn write(&mut self, b: &[u8]) {
-        for &x in b {
-            self.0 = (self.0 ^ x as u32).wrapping_mul(16_777_619);
-        }
-    }
-}
-
 /// A region's hash mixed value by value (FNV-1a), one small path: `Mix::new().n(f).b(name).get()`. The generic
-/// [`hash`] of a tuple is made again at each call site for its field types; a direct mix is two instructions and a
+/// `Hash` of a tuple is made again at each call site for its field types; a direct mix is two instructions and a
 /// call a value. Numbers go in as u32 (`as u32` for bools, enums and small ints), text as bytes.
 #[derive(Clone, Copy)]
 pub(crate) struct Mix(u32);
@@ -113,10 +100,10 @@ impl Mix {
     pub(crate) fn h<T: MixIn + ?Sized>(self, t: &T) -> Mix {
         t.mix(self)
     }
-    /// A value of a type with only `Hash` (made per type: for the few that aren't [`MixIn`]).
-    #[inline(never)]
-    pub(crate) fn any<T: Hash + ?Sized>(self, t: &T) -> Mix {
-        self.n(hash(t))
+    /// A slice of values that mix: its length, then each in turn.
+    #[inline(always)]
+    pub(crate) fn all<T: MixIn>(self, s: &[T]) -> Mix {
+        s.iter().fold(self.n(s.len() as u32), |m, v| v.mix(m))
     }
     /// Never 0, which means "not drawn".
     pub(crate) fn get(self) -> u32 {
@@ -127,6 +114,74 @@ impl Mix {
 /// How a value goes into a region's [`Mix`]: one call, inlined at the call site.
 pub(crate) trait MixIn {
     fn mix(&self, m: Mix) -> Mix;
+}
+
+/// [`MixIn`] for structs, field by field: `mix_fields!(Cursor { sel, top })`. One copy per type, out of line; the
+/// pattern names every field, so a field added later doesn't build until it's listed (a region that shows it
+/// then redraws when it changes).
+macro_rules! mix_fields {
+    ($($t:ident $(<$l:lifetime>)? { $($f:ident),* $(,)? })*) => {$(
+        impl $crate::screens::shared::MixIn for $t $(<$l>)? {
+            #[inline(never)]
+            fn mix(&self, m: $crate::screens::shared::Mix) -> $crate::screens::shared::Mix {
+                let $t { $($f),* } = self;
+                m$(.h($f))*
+            }
+        }
+    )*};
+}
+pub(crate) use mix_fields;
+
+/// [`MixIn`] for enums without fields: the variant's number.
+macro_rules! mix_enum {
+    ($($t:ty),* $(,)?) => {$(
+        impl $crate::screens::shared::MixIn for $t {
+            #[inline(always)]
+            fn mix(&self, m: $crate::screens::shared::Mix) -> $crate::screens::shared::Mix {
+                m.n(*self as u32)
+            }
+        }
+    )*};
+}
+pub(crate) use mix_enum;
+
+/// [`MixIn`] for enums with fields: the variant's number, then its field. Every variant is listed, so one added
+/// later doesn't build until it's here too.
+macro_rules! mix_variants {
+    ($($t:ident { $($v:ident $(($($p:ident),+))?),* $(,)? })*) => {$(
+        impl $crate::screens::shared::MixIn for $t {
+            #[inline(never)]
+            fn mix(&self, m: $crate::screens::shared::Mix) -> $crate::screens::shared::Mix {
+                let m = m.n($crate::screens::shared::variant(self));
+                match self {
+                    $($t::$v $(($($p),+))? => m $($(.h($p))+)?,)*
+                }
+            }
+        }
+    )*};
+}
+pub(crate) use mix_variants;
+
+/// An enum's variant number (its discriminant), for [`mix_variants`].
+#[inline(always)]
+pub(crate) fn variant<T>(t: &T) -> u32 {
+    struct Take(u32);
+    impl Hasher for Take {
+        fn finish(&self) -> u64 {
+            self.0 as u64
+        }
+        fn write(&mut self, b: &[u8]) {
+            for &x in b {
+                self.0 = self.0.rotate_left(8) ^ x as u32;
+            }
+        }
+        fn write_isize(&mut self, v: isize) {
+            self.0 = v as u32;
+        }
+    }
+    let mut h = Take(0);
+    core::mem::discriminant(t).hash(&mut h);
+    h.0
 }
 
 macro_rules! mix_num {
@@ -202,6 +257,17 @@ macro_rules! mix_tuple {
 mix_tuple!(A 0, B 1);
 mix_tuple!(A 0, B 1, C 2);
 mix_tuple!(A 0, B 1, C 2, D 3);
+mix_tuple!(A 0, B 1, C 2, D 3, E 4);
+mix_tuple!(A 0, B 1, C 2, D 3, E 4, F 5);
+mix_tuple!(A 0, B 1, C 2, D 3, E 4, F 5, G 6);
+mix_tuple!(A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7);
+mix_tuple!(A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8);
+impl MixIn for () {
+    #[inline(always)]
+    fn mix(&self, m: Mix) -> Mix {
+        m
+    }
+}
 impl<T: MixIn> MixIn for Option<T> {
     #[inline(always)]
     fn mix(&self, m: Mix) -> Mix {
@@ -210,12 +276,6 @@ impl<T: MixIn> MixIn for Option<T> {
             None => m.n(0),
         }
     }
-}
-
-pub(crate) fn hash<T: Hash + ?Sized>(t: &T) -> u32 {
-    let mut h = Fnv(2_166_136_261);
-    t.hash(&mut h);
-    h.0 | 1 // never 0, which means "not drawn"
 }
 
 /// Off, A+B, A+B+C.
@@ -284,7 +344,7 @@ impl App {
     /// whose every row draws its own part of the cue (a [`super::table::Table`]) passes no rows: a row's change
     /// then redraws that row only, not the whole cue as well (Oct 13, 2026).
     pub(crate) fn scroll_cue(&mut self, lcd: &mut impl Panel, rows: (usize, usize), y: i32, h: i32, more: bool, top: u32, shown: u32, n: u32) {
-        let under = Mix::new().any(&self.drawn.hash[R_ROW + rows.0..(R_ROW + rows.0 + rows.1).min(R_PAGE)]).get();
+        let under = Mix::new().all(&self.drawn.hash[R_ROW + rows.0..(R_ROW + rows.0 + rows.1).min(R_PAGE)]).get();
         let prev = self.drawn.hash[R_SCROLL];
         // bit 0: the cue is on the screen
         if !self.dirty(R_SCROLL, (Mix::new().h(&under).h(&y).h(&h).h(&more).h(&top).h(&shown).h(&n).get() & !1) | more as u32) {
@@ -305,8 +365,14 @@ impl App {
 
     /// A screen with pages (setup, About, a list and its detail): when the page changes, the content area is
     /// cleared and every region but the hint bar forgotten, as on a screen change. Returns true then.
-    pub(crate) fn page<K: Hash>(&mut self, lcd: &mut impl Panel, key: K) -> bool {
-        if !self.dirty(R_PAGE, Mix::new().any(&key).get() | 1) {
+    #[inline(always)]
+    pub(crate) fn page<K: MixIn>(&mut self, lcd: &mut impl Panel, key: K) -> bool {
+        self.new_page(lcd, Mix::new().h(&key).get())
+    }
+
+    /// [`App::page`] by the page key's [`Mix`].
+    pub(crate) fn new_page(&mut self, lcd: &mut impl Panel, key: u32) -> bool {
+        if !self.dirty(R_PAGE, key | 1) {
             return false;
         }
         lcd.fill(0, w::SBAR_H, 240, w::HINT_Y - w::SBAR_H, BG);
@@ -315,11 +381,6 @@ impl App {
         // that wasn't there (the Zones list's cue beside the Zone editor's rows)
         self.drawn.hash[R_SCROLL] = 0;
         true
-    }
-
-    /// [`App::page`] by number.
-    pub(crate) fn new_page(&mut self, lcd: &mut impl Panel, page: u32) -> bool {
-        self.page(lcd, page)
     }
 
     pub(crate) fn status_bar(&self, live: &LiveAll, dev: &Device) -> StatusBar {
@@ -388,7 +449,7 @@ impl App {
             return; // PWR-24.7: Low Power Mode's home draws its own band
         }
         let h = self.screen.hints(self);
-        if self.dirty(R_HINT, Mix::new().h(&0u8).any(&h.as_slice()).get()) {
+        if self.dirty(R_HINT, Mix::new().h(&0u8).all(h.as_slice()).get()) {
             w::hint_bar(lcd, h.as_slice());
         }
     }
@@ -661,3 +722,58 @@ pub(crate) fn heard_text(t: u16, own: u16, b: &mut Buf<24>) {
 
 /// The state field's width for a tone hint (TSRCH-13): 11 characters.
 pub(crate) const HEARD_W: i32 = 80;
+
+#[cfg(test)]
+mod mix_tests {
+    use super::{Mix, MixIn};
+    use crate::screens::confirm::Ask;
+    use crate::screens::lists::{Cursor, Row2};
+    use crate::screens::nav::Dest;
+    use crate::screens::text::TextFor;
+    use crate::slot::Item;
+
+    fn h<T: MixIn + ?Sized>(t: &T) -> u32 {
+        Mix::new().h(t).get()
+    }
+
+    fn distinct(v: &[u32]) {
+        for (i, a) in v.iter().enumerate() {
+            assert!(!v[..i].contains(a), "value {i} mixes as an earlier one");
+        }
+    }
+
+    /// DISP-31 (ferrite#478): the types that went into a region's hash through `Hash` now mix field by field;
+    /// every variant and field still reaches the hash, so a region showing one still redraws when it changes.
+    #[test]
+    fn every_variant_and_field_reaches_the_hash() {
+        let d = [Dest::ChannelEdit, Dest::Tones, Dest::Status, Dest::FinishUpdate, Dest::Entry(1), Dest::Entry(2)];
+        let d2 = [Dest::Group(1), Dest::Sub(1, 2), Dest::Sub(2, 1), Dest::Value(Item::Power), Dest::Value(Item::Step)];
+        let d3 = [Dest::Text(TextFor::Channel(3)), Dest::Text(TextFor::Channel(4)), Dest::Text(TextFor::Callsign)];
+        distinct(&d.iter().chain(&d2).chain(&d3).map(h).collect::<std::vec::Vec<_>>());
+        let a = [Ask::Reset { armed: false }, Ask::Reset { armed: true }, Ask::DeleteChannel(1), Ask::DeleteZone(1)];
+        let a2 = [Ask::ToneTx(1), Ask::DeletePreset(1), Ask::CopyToVfo, Ask::ClearRecent];
+        distinct(&a.iter().chain(&a2).map(h).collect::<std::vec::Vec<_>>());
+        distinct(&[h(&Cursor { sel: 1, top: 2 }), h(&Cursor { sel: 2, top: 1 }), h(&Cursor { sel: 1, top: 1 })]);
+        let base = Row2::default();
+        let rows = [
+            base,
+            Row2 { tag: b"T", ..base },
+            Row2 { title: b"T", ..base },
+            Row2 { big: true, ..base },
+            Row2 { right: b"T", ..base },
+            Row2 { arrow: Some(None), ..base },
+            Row2 { arrow: Some(Some(0)), ..base },
+            Row2 { sub: b"T", ..base },
+            Row2 { sub_right: b"T", ..base },
+            Row2 { sub_c: 1, ..base },
+            Row2 { tag_w: 1, ..base },
+            Row2 { dot: true, ..base },
+            Row2 { selected: true, ..base },
+            Row2 { compact: true, ..base },
+        ];
+        distinct(&rows.iter().map(h).collect::<std::vec::Vec<_>>());
+        // a slice by its length too: one more empty hint is a change
+        let hints = [("a", "b"), ("", "")];
+        distinct(&[Mix::new().all(&hints[..1]).get(), Mix::new().all(&hints).get(), Mix::new().all(&hints[..0]).get()]);
+    }
+}

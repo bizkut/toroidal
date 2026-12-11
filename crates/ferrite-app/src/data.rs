@@ -2,7 +2,7 @@
 //!
 //! What the list screens read besides channels: the event log, APRS (heard, messages, the message being
 //! written), GPS (fix, satellites, waypoints), the scan lists (range presets, this scan's
-//! skips, zone options) and HF recent. Each comes from the task that owns it (the Storage task for
+//! skips, zone options) and HF recent. Each comes from the task that owns it (the store writer for
 //! flash records, the APRS and GPS tasks for what lives in their RAM) and is read on demand, one record at a
 //! time, newest first where that applies: the App never holds a copy (CHAN-9, APRS-4, INBOX-6). Changes go
 //! back to the owner as requests ([`Op`]).
@@ -21,6 +21,8 @@ pub struct Pos {
     pub lat: i32,
     pub lon: i32,
 }
+
+crate::screens::shared::mix_fields!(Pos { lat, lon });
 
 impl Pos {
     /// GPS-3.2: on the globe: latitude within ±90°, longitude within ±180° (degrees x 1e7). A position from a damaged
@@ -121,6 +123,8 @@ pub enum Sym {
     Boat,
 }
 
+crate::screens::shared::mix_enum!(Sym);
+
 impl Sym {
     /// In discriminant order (`Sym::ALL[s as usize] == s`): the heard rows' byte (APRS-4).
     pub const ALL: [Sym; 8] = [Sym::Car, Sym::Home, Sym::Digi, Sym::Wx, Sym::Ht, Sym::IGate, Sym::Truck, Sym::Boat];
@@ -157,6 +161,8 @@ pub struct Station {
     /// APRS-5.3: its Mic-E status ([`crate::aprs::mic_e_code`]; 0: not a Mic-E report).
     pub mic_e: u8,
 }
+
+crate::screens::shared::mix_fields!(Station { call, sym, pos, ago_s, via, course, alt_m, times, comment, msg, msg_min, msg_to, fx25, device, mic_e });
 
 /// A message's state (APRS-6, APRS-13, APRS-34).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -234,6 +240,8 @@ pub enum WpSrc {
     Grid,
 }
 
+crate::screens::shared::mix_enum!(WpSrc);
+
 /// A saved station (APRS-37): its callsign and SSID as compose takes them, and a name.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct Contact {
@@ -248,6 +256,8 @@ pub struct Waypoint {
     pub pos: Pos,
     pub src: WpSrc,
 }
+
+crate::screens::shared::mix_fields!(Waypoint { name, pos, src });
 
 /// GPS-3.1 (LINK-72): a position from the phone: where, its altitude (None unknown) and accuracy in metres, and
 /// how old it was when sent (s).
@@ -280,6 +290,8 @@ pub struct Fix {
     /// LINK-72.1 (decision 549): the phone's position sent with `SEND`: APRS beacons send it (Follow the phone).
     pub phone_send: bool,
 }
+
+crate::screens::shared::mix_fields!(Fix { pos, three_d, alt_m, speed_kmh, heading, hdop_x10, used, age_s, utc_s, phone, phone_send });
 
 /// A satellite in view.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -783,7 +795,7 @@ pub trait Data {
         false
     }
 
-    /// Writes are still queued or running (the Storage task): what the store answers may not include them yet.
+    /// Writes are still queued or running (the store writer): what the store answers may not include them yet.
     /// The terminal's `load` waits for this before each line (TERM-13).
     fn busy(&self) -> bool {
         false

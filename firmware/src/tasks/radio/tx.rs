@@ -156,8 +156,10 @@ impl Radio {
         #[cfg(feature = "bench")]
         let test = if data.is_none() { self.tx.test } else { None };
         // TERM-43: `fsk tx`'s frames armed, Dry TX still on: a data key-up as a test's.
-        #[cfg(feature = "bench")]
+        #[cfg(feature = "bench-extra")]
         let fsk = data.is_none() && test.is_none() && self.fsk_tx_armed();
+        #[cfg(all(feature = "bench", not(feature = "bench-extra")))]
+        let fsk = false;
         #[cfg(feature = "bench")]
         let testing = test.is_some() || fsk;
         #[cfg(not(feature = "bench"))]
@@ -297,7 +299,7 @@ impl Radio {
             }
             log(b"txtest playing ", t.signal as u32 + 1);
         }
-        #[cfg(feature = "bench")]
+        #[cfg(feature = "bench-extra")]
         if fsk {
             self.fsk_key_up(n);
         }
@@ -314,6 +316,7 @@ impl Radio {
                 crate::tasks::dsp::TXTEST.signal(None);
             }
             self.afsk_bk_stop();
+            #[cfg(feature = "bench-extra")]
             self.fsk_tx_stop(); // TERM-43
         }
     }
@@ -337,7 +340,7 @@ impl Radio {
 
     /// While keyed: the sequencer's own unkeys (timeout backstop, duty limit, battery under load).
     pub(super) async fn tx_tick(&mut self, now: u32) {
-        #[cfg(feature = "bench")]
+        #[cfg(feature = "bench-extra")]
         self.fsk_tx_poll(); // TERM-43: the next frame at each transmit-done flag
         let batt = self.battery_ok();
         // TX-12's mic meter: the keyed chip's voice amplitude (REG_64), whichever mic is in use (decision 430; PA0,

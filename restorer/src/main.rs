@@ -9,7 +9,7 @@
 //! Writes go only inside `ferrite_core::layout::WRITABLE` ([`nor`], the firmware's guard): never calibration, the
 //! bootloader's fonts or its update area. It answers only `STOCK_RESTORE`, plain frames only (no compression,
 //! as the firmware's restore loop); anything else is `busy`. One thread, no executor: the restore's futures run
-//! with `ferrite_store::block`, the chip waited for by a busy wait. The HAL, the board's pins and safe state and
+//! with `ferrite_store::block_on`, the chip waited for by a busy wait. The HAL, the board's pins and safe state and
 //! the panel bus are the firmware's own files (`#[path]` below), as the reader's.
 #![no_std]
 #![no_main]
@@ -243,7 +243,7 @@ fn main() -> ! {
                     started = true;
                     screen(&mut lcd, b"Restoring: keep the cable in");
                 }
-                let (n, after) = ferrite_store::block(serve(&mut chip, size, ranges, uid, &p[..pl], &mut ans));
+                let (n, after) = ferrite_store::block_on(serve(&mut chip, size, ranges, uid, &p[..pl], &mut ans));
                 (ty, seq, n, after)
             }
         };

@@ -210,7 +210,7 @@ fn a_power_cut_right_after_the_stamp_loses_nothing() {
     assert_eq!(ask(&mut sim, &mut t, msg::DATA_WRITE, 3, &w(PROGRAM, 0x1_0000, &rec))[0], 0);
     assert_eq!(ask(&mut sim, &mut t, msg::DATA_WRITE, 4, &w(ERASE, 0x2_C000, &[]))[0], 0);
     assert_eq!(ask(&mut sim, &mut t, msg::DATA_WRITE, 5, &[STAMP, 3, 0])[0], 0);
-    assert!(sim.booting(), "the restart: a power cut before the Storage task wrote the stamp");
+    assert!(sim.booting(), "the restart: a power cut before the store writer wrote the stamp");
     while t < 14_000 {
         t += 20;
         sim.step(t);

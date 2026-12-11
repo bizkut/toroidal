@@ -13,6 +13,10 @@ pub static PASSES: AtomicU32 = AtomicU32::new(0);
 /// Local found again (CHAN-34: a record read for every channel).
 pub static LOCAL_FINDS: AtomicU32 = AtomicU32::new(0);
 
+/// SAFE-8.6: the store's flash waits called from inside a task's poll, spun instead of polling (none expected: the
+/// build's call-graph check keeps the wait to the main loop's store work).
+pub static SPINS: AtomicU32 = AtomicU32::new(0);
+
 /// Adds `n` to a counter (wrapping).
 pub fn add(c: &AtomicU32, n: u32) {
     c.store(c.load(Relaxed).wrapping_add(n), Relaxed);

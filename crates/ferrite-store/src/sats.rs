@@ -184,8 +184,8 @@ impl<N: Nor, D: Data> crate::FlashStore<N, D> {
         self.sats.ver.set(self.sats.ver.get().wrapping_add(1));
     }
 
-    /// The Storage task's side of the satellite requests.
-    pub(crate) async fn sat_perform(&self, op: Op) -> Result {
+    /// The store writer's side of the satellite requests.
+    pub(crate) fn sat_perform(&self, op: Op) -> Result {
         match op {
             Op::PutSat(k) => {
                 let rec = *self.sats.stage.borrow();
@@ -195,15 +195,15 @@ impl<N: Nor, D: Data> crate::FlashStore<N, D> {
                 self.f.read(a, &mut old)?;
                 if old != rec {
                     if old.iter().all(|&x| x == 0xFF) {
-                        self.f.program(a, &rec).await?;
+                        self.f.program(a, &rec)?;
                     } else {
-                        self.splice(a, Some(&rec), REC as u32).await?;
+                        self.splice(a, Some(&rec), REC as u32)?;
                     }
                 }
                 self.sats.held.set(self.sats.held.get() | 1 << k);
             }
             Op::DeleteSat(k) => {
-                self.clear(rec_addr(k), REC as u32).await?;
+                self.clear(rec_addr(k), REC as u32)?;
                 self.sats.held.set(self.sats.held.get() & !(1 << k));
             }
             Op::ClearSats => {
@@ -215,8 +215,7 @@ impl<N: Nor, D: Data> crate::FlashStore<N, D> {
                                     *b = 0xFF;
                                 }
                             }
-                        })
-                        .await?;
+                        })?;
                     }
                 }
                 self.sats.held.set(0);
@@ -226,7 +225,7 @@ impl<N: Nor, D: Data> crate::FlashStore<N, D> {
                 if self.info_newest()?.map(|x| x.1) != Some(i) {
                     let slot = info_slot(&i);
                     match self.log_free(INFO_SLOTS, INFO_SLOT, info_addr)? {
-                        Some(n) => self.f.program(info_addr(n), &slot).await?,
+                        Some(n) => self.f.program(info_addr(n), &slot)?,
                         // full: the log rewritten with only this one
                         None => {
                             scratch::rewrite(&self.f, SATELLITES.start, &|o, piece| {
@@ -237,8 +236,7 @@ impl<N: Nor, D: Data> crate::FlashStore<N, D> {
                                         *b = if k < slot.len() { slot[k] } else { 0xFF };
                                     }
                                 }
-                            })
-                            .await?
+                            })?
                         }
                     }
                 }
@@ -247,8 +245,8 @@ impl<N: Nor, D: Data> crate::FlashStore<N, D> {
             Op::SatPrefs(id, p) => {
                 if self.prefs_read(id) != Some(p) {
                     match self.log_free(PREF_SLOTS, PREF_SLOT, pref_addr)? {
-                        Some(n) => self.f.program(pref_addr(n), &pref_slot(id, &p)).await?,
-                        None => self.prefs_compact(id, p).await?,
+                        Some(n) => self.f.program(pref_addr(n), &pref_slot(id, &p))?,
+                        None => self.prefs_compact(id, p)?,
                     }
                 }
                 if self.sats.prefs.get().is_some_and(|c| c.0 == id) && self.sats.pending.get().is_none_or(|q| q.0 != id) {
@@ -264,7 +262,7 @@ impl<N: Nor, D: Data> crate::FlashStore<N, D> {
     }
 
     /// A full choices log rewritten with the newest choices of each satellite held, and `id`'s new ones.
-    async fn prefs_compact(&self, id: u32, p: Prefs) -> Result {
+    fn prefs_compact(&self, id: u32, p: Prefs) -> Result {
         let mut keep = [None::<(u32, Prefs)>; PLACES as usize + 1];
         let mut n = 0;
         for k in 0..PLACES {
@@ -288,7 +286,6 @@ impl<N: Nor, D: Data> crate::FlashStore<N, D> {
                 }
             }
         })
-        .await
     }
 
     /// Choices set (the pass page, the options page): kept in RAM now, written [`crate::store::SAVE_DELAY_MS`] after

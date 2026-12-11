@@ -15,7 +15,7 @@ bench = false
 
 [dependencies]
 ferrite-core.workspace = true
-ferrite-ui.workspace = true
+ferrite-ui = { workspace = true, features = ["name-fonts"] }
 # The restore's requests carried out on the chip: the same code Ferrite's own way back runs (firmware tasks/restore.rs).
 ferrite-store.workspace = true
 # The flash guard (SAFE-1, SAFE-2): programs and erases only inside ferrite_core::layout::WRITABLE.

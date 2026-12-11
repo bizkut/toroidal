@@ -105,6 +105,7 @@ impl Radio {
                 }
                 DebugAns::Meter(crate::tasks::dsp::meter_report())
             }
+            #[cfg(feature = "bench-extra")]
             DebugReq::Fsk(a) => self.fsk_ask(a),
             // TERM-46 (decision 319): an audio switch pin, now
             DebugReq::Pin { which, mode } => {
@@ -126,9 +127,9 @@ impl Radio {
                 DebugAns::Dac { hz: crate::hal::tone::hz() as u16, level: if hz == 0 { 0 } else { level } }
             }
             // TERM-45 (decision 318): tone-generator 4FSK while keyed (transmit builds)
-            #[cfg(feature = "tx")]
+            #[cfg(all(feature = "tx", feature = "bench-extra"))]
             DebugReq::SynthFsk(c) => self.synth_fsk(c),
-            #[cfg(not(feature = "tx"))]
+            #[cfg(all(not(feature = "tx"), feature = "bench-extra"))]
             DebugReq::SynthFsk(_) => DebugAns::Refused("synthfsk needs a transmit build"),
             // TERM-32 (a bench test): PA0, the mic level tap VOX reads, at 8 kHz for 32 ms, to tell raw audio from an
             // envelope. Through the ADC's preempted group, as VOX; the Radio task waits through it. TERM-32.1 (`af`):
@@ -157,6 +158,7 @@ impl Radio {
                         return DebugAns::Refused("the suite runs 60 s: set the TX timeout (0 8 1) to 90 s or more first");
                     }
                     Ask::Set(a) => {
+                        #[cfg(feature = "bench-extra")]
                         if a.is_some() && self.fsk.as_ref().is_some_and(|r| r.tx_armed()) {
                             self.fsk = None; // one test signal per key-up: the last armed
                         }

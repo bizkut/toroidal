@@ -64,7 +64,8 @@ impl Nor for Flaky {
         }
         self.f.busy()
     }
-    async fn pause() {}
+    fn pause() {}
+    async fn pause_async() {}
 }
 
 /// What other tasks keep: a callsign, a fix, one heard station with a position.
@@ -213,7 +214,7 @@ fn mount_with_the_chip_gone_at_every_call() {
     let mut failed = 0;
     for k in 0..calls {
         let s = FlashStore::new(Flaky { f: f.clone(), calls: 0, fail_at: Some(k), writes: vec![] }, Tasks);
-        block(s.mount_async());
+        s.mount_now();
         if s.mounted() == Mounted::Failed {
             failed += 1;
             // nothing is read or written while failed
@@ -388,7 +389,7 @@ fn a_format_with_the_chip_gone() {
     let writes = s.nor().writes.clone();
     for at in points(&writes, 0, calls) {
         let s = FlashStore::new(Flaky { f: f.clone(), calls: 0, fail_at: Some(at), writes: vec![] }, Tasks);
-        block(s.mount_async());
+        s.mount_now();
         assert_eq!(s.mounted(), Mounted::Failed, "call {at}");
         let again = mount(unmount(s));
         assert_eq!((again.mounted(), again.count(), again.events()), (Mounted::FirstBoot, 0, 0), "call {at}");

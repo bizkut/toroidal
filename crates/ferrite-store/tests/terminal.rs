@@ -1,5 +1,5 @@
 //! The terminal's dump and load (manual chapter 37, TERM-13) against the real store: a radio's channels, zones
-//! and presets dumped, loaded through the terminal into a blank flash with the writes queued as the Storage task
+//! and presets dumped, loaded through the terminal into a blank flash with the writes queued as the store writer
 //! takes them (a line runs only once the store has caught up), dumped again, and dumped once more after a
 //! remount: the same text each time.
 
@@ -89,7 +89,7 @@ fn source() -> (App, Store) {
     (app(), s)
 }
 
-/// One poll of the terminal; the writes it made go to the queue; every third poll the Storage task catches up.
+/// One poll of the terminal; the writes it made go to the queue; every third poll the store writer catches up.
 fn poll(b: &mut App, term: &mut Term, s: &Store, out: &mut Out, now: &mut u32) {
     *now += 10;
     term.poll(b, s, &Device::default(), &LiveAll::default(), *now, out);
@@ -109,7 +109,7 @@ fn dump_load_through_the_terminal_into_flash() {
     let text = dump(&a, &src);
     assert_eq!(text.iter().filter(|l| l.starts_with("ch ")).count(), 300);
 
-    // A blank radio whose writes queue for the Storage task, run here every few polls.
+    // A blank radio whose writes queue for the store writer, run here every few polls.
     let s = FlashStore::mount(SimFlash::new(), NoData);
     s.set_deferred(true);
     let mut b = app();

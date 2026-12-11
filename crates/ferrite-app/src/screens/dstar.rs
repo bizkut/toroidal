@@ -35,6 +35,8 @@ pub struct Dstar {
     pub n: u8,
 }
 
+crate::screens::shared::mix_fields!(Dstar { cur, detail, call, n });
+
 /// DSTAR-1: the list, on the newest station.
 pub fn open(_app: &mut App) -> Screen {
     Screen::Dstar(Dstar { cur: Cursor::default(), detail: false, call: 0, n: 0 })

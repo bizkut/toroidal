@@ -206,6 +206,22 @@ pub enum Dest {
     FinishUpdate,
 }
 
+// By hand: `mix_variants!`'s match of every variant built a jump table (+60 B); only five carry fields, and a
+// variant added with a field must be listed here (`variant` already tells the unit ones apart).
+impl crate::screens::shared::MixIn for Dest {
+    #[inline(never)]
+    fn mix(&self, m: crate::screens::shared::Mix) -> crate::screens::shared::Mix {
+        let m = m.n(crate::screens::shared::variant(self));
+        match self {
+            Dest::Entry(n) | Dest::Group(n) => m.h(n),
+            Dest::Value(i) => m.h(i),
+            Dest::Text(t) => m.h(t),
+            Dest::Sub(g, s) => m.h(g).h(s),
+            _ => m,
+        }
+    }
+}
+
 impl Dest {
     /// OK on a setting: tones have their own picker (A6), everything else the value editor (A5).
     pub fn value(item: Item) -> Dest {

@@ -1798,6 +1798,7 @@ pub fn radio_line<S: ChannelStore>(app: &App, st: &S, dev: &Device, i: u16, l: &
             kn(l, "wait_ms", w / 1000);
             kn(l, "passes", ps);
             kn(l, "local_finds", lf);
+            kn(l, "spins", ferrite_core::flashstats::SPINS.load(core::sync::atomic::Ordering::Relaxed)); // SAFE-8.6
         }
         8 => {
             l.push(b"restart");

@@ -110,8 +110,9 @@ impl App {
 
     /// False while the page shows exactly what `key` says (state, the store's version, the minute): the
     /// screen then reads nothing from the store and draws nothing.
-    pub(crate) fn gate<K: Hash>(&mut self, key: K) -> bool {
-        self.dirty(R_GATE, Mix::new().any(&key).get())
+    #[inline(always)]
+    pub(crate) fn gate<K: MixIn>(&mut self, key: K) -> bool {
+        self.dirty(R_GATE, Mix::new().h(&key).get())
     }
 }
 
@@ -122,6 +123,8 @@ pub struct Cursor {
     pub sel: u16,
     pub top: u16,
 }
+
+crate::screens::shared::mix_fields!(Cursor { sel, top });
 
 impl Cursor {
     /// The next shown index after (d > 0) or before `from`, if any.
@@ -252,6 +255,8 @@ pub struct Row2<'a> {
     pub compact: bool,
 }
 
+crate::screens::shared::mix_fields!(Row2<'_> { tag, title, big, right, arrow, sub, sub_right, sub_c, tag_w, dot, selected, compact });
+
 /// Where a two-line row's parts go, from its top: the tag's box (top, height) and the label's baseline and painted
 /// rows, the arrow's centre, the first line's baseline and painted rows, the second line's baseline and first
 /// painted row (it paints to the row's line).
@@ -343,7 +348,7 @@ fn row2_now(lcd: &mut impl Panel, y: i32, r: &Row2) {
 impl App {
     /// Two-line row `i` of a list page, drawn when it changed.
     pub(crate) fn row2(&mut self, lcd: &mut impl Panel, i: usize, r: &Row2) {
-        if self.dirty(R_ROW + i, hash(r)) {
+        if self.dirty(R_ROW + i, Mix::new().h(r).get()) {
             row2(lcd, LIST_Y + i as i32 * r.h(), r, self.cue());
         }
     }

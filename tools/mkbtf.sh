@@ -9,7 +9,10 @@
 #                             #   bench): target/ferrite-txbench-240.btf
 #   tools/mkbtf.sh tx-bench   # target/ferrite-txbench.btf: the full-power transmit build with the bench commands
 #                             #   (txtest, bk, si, mem, gpio, rx, mic, bt, gps query/nmea/standby), starting every
-#                             #   power-on with Dry TX on (TX-48.1; decision 193 replaced the tx-dry build)
+#                             #   power-on with Dry TX on (TX-48.1; decision 193 replaced the tx-dry build). To fit
+#                             #   in 948 KB (ferrite#523) it has no VT100 pages (decision 342: the command line
+#                             #   stays) and no bench-extra tests (TERM-38.1: fsk, synthfsk)
+#   tools/mkbtf.sh tx-bench bench-extra   # target/ferrite-txbench-extra.btf: tx-bench with fsk and synthfsk
 #   tools/mkbtf.sh reader     # target/ferrite-reader.btf: the read-only reader image Ferrite Console backs a radio
 #                             #   up with (reader/, decision 264; replaced fw/apps/hwtest's). All of it runs from the
 #                             #   zero-wait flash (reader/memory.x checks), so no fast-flash audit.
@@ -32,10 +35,11 @@ case "$1" in
     "") ;;
     bringup) name=ferrite-bringup build="fw-bringup" ;;
     tx) name=ferrite-tx build="fw --features tx" ;;
-    tx-bench) name=ferrite-txbench build="fw --features tx-bench" ;; # tx + bench, Dry TX on at power-on
+    # tx + bench, Dry TX on at power-on; without the VT100 pages (decision 569, ferrite#523: 948 KB)
+    tx-bench) name=ferrite-txbench build="fw --no-default-features --features tx-bench,sat-predict" ;;
     reader) name=ferrite-reader build="fw-reader" elf=ferrite-reader ;;
     restorer) name=ferrite-restorer build="fw-restorer" elf=ferrite-restorer ;; # Back to stock without Ferrite (BACKUP-13)
-    *) echo "usage: $0 [bringup | tx | tx-bench | reader | restorer] [clock-24 | clock-48 | clock-96 | clock-144 | clock-192 | clock-240 | no-vt100]" >&2; exit 2 ;;
+    *) echo "usage: $0 [bringup | tx | tx-bench | reader | restorer] [clock-24 | clock-48 | clock-96 | clock-144 | clock-192 | clock-240 | no-vt100 | bench-extra]" >&2; exit 2 ;;
 esac
 case "$2" in
     "") ;;
@@ -45,7 +49,15 @@ case "$2" in
     no-vt100)
         # decision 342: without the terminal's full-screen pages (the command line stays), to compare sizes
         name="$name-novt100"
-        case "$build" in *--features*) build="$build,sat-predict --no-default-features" ;; *) build="$build --features sat-predict --no-default-features" ;; esac ;;
+        case "$build" in
+            *--no-default-features*) ;; # tx-bench: already without
+            *--features*) build="$build,sat-predict --no-default-features" ;;
+            *) build="$build --features sat-predict --no-default-features" ;;
+        esac ;;
+    bench-extra)
+        # TERM-38.1: a bench build with the tests no tool calls (fsk, synthfsk); may not fit in 948 KB
+        name="$name-extra"
+        case "$build" in *--features*) build="$build,bench-extra" ;; *) build="$build --features bench-extra" ;; esac ;;
     *) echo "unknown clock or variant: $2" >&2; exit 2 ;;
 esac
 [ "$elf" != ferrite ] && [ -n "$2" ] && { echo "the reader and the restorer have no clock builds" >&2; exit 2; }

@@ -25,11 +25,15 @@ pub enum Page {
     Skips,
 }
 
+crate::screens::shared::mix_variants!(Page { Presets, Edit(n), Skips });
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ScanLists {
     pub page: Page,
     pub cur: Cursor,
 }
+
+crate::screens::shared::mix_fields!(ScanLists { page, cur });
 
 impl ScanLists {
     pub fn new(page: Page) -> Self {

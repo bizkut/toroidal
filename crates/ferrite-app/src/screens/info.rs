@@ -46,6 +46,8 @@ pub enum Page {
     RxDiag,
 }
 
+crate::screens::shared::mix_variants!(Page { About, System, Checks, Help(h), Calibration, AdvSquelch, SsbPatch, SsbConfirm, PowerOff, EmptyBattery, Mailbox, FinishUpdate, RxDiag });
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Info {
     pub page: Page,
@@ -681,7 +683,7 @@ impl View for Info {
         // CAL-20: OK's action; not while the store couldn't check it (accepting needs the store)
         let t = &cx.dev.selftest;
         app.cal_changed = t.cal == ferrite_core::msg::CalState::CrcMismatch && t.cal_fault != ferrite_core::msg::CalFault::Unchecked;
-        app.new_page(lcd, Mix::new().any(&self.page).get());
+        app.new_page(lcd, Mix::new().h(&self.page).get());
         if let Page::Help(h) = self.page {
             return help::render(app, lcd, h);
         }
@@ -705,7 +707,7 @@ impl View for Info {
             return;
         }
         app.table(lcd, &Table { rows: d.rows, go: &[], y: 22, h: 20, style: w::KV_STATUS }, cx.live, cx.dev, &(), None);
-        if !matches!(d.note, Note::None) && app.dirty(R_HELP, Mix::new().any(&self.page).get()) {
+        if !matches!(d.note, Note::None) && app.dirty(R_HELP, Mix::new().h(&self.page).get()) {
             let y = 30 + 20 * d.rows.len() as i32;
             let h = (292 - y).min(110);
             let note = note_text(self.page, d.note);

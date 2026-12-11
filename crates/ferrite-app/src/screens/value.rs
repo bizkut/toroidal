@@ -167,7 +167,7 @@ impl View for Value {
             _ if app.slots[a as usize].on_channel() => b"channel",
             _ => b"VFO",
         });
-        if app.dirty(R_NOTE, Mix::new().any(&item).h(&def).get()) {
+        if app.dirty(R_NOTE, Mix::new().h(&item).h(&def).get()) {
             ferrite_ui::canvas::banded(lcd, 0, 41, 240, BOX_H + 6, BG, |b| {
                 b.frame_r(6, BOX_Y, 228, BOX_H, 3, BLUE);
                 let mut h = Buf::<24>::new();

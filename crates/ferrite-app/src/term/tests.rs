@@ -1374,7 +1374,7 @@ fn regs(r: DebugReq) -> DebugAns {
         DebugReq::RxAf(set) => DebugAns::RxAf(set.flatten()),
         #[cfg(feature = "bench")]
         DebugReq::RxIf(set) => DebugAns::RxIf(set.flatten()),
-        #[cfg(feature = "bench")]
+        #[cfg(feature = "bench-extra")]
         DebugReq::SynthFsk(_) => DebugAns::SynthFsk(ferrite_core::synthfsk::Report { steps: 57600, write_max_x10: 123, write_avg_x10: 45, late: 2, late_max_us: 31, freq_word: 44_647_500 }),
         #[cfg(feature = "bench")]
         DebugReq::Pin { which, mode } => DebugAns::Pin { which, mode, high: mode == ferrite_core::msg::PinMode::High || mode == ferrite_core::msg::PinMode::PullUp },
@@ -1391,7 +1391,7 @@ fn regs(r: DebugReq) -> DebugAns {
             r.db10[24] = -5;
             DebugAns::Meter(r)
         }
-        #[cfg(feature = "bench")]
+        #[cfg(feature = "bench-extra")]
         DebugReq::Fsk(a) => DebugAns::Fsk(fsk_answer(a)),
         #[cfg(feature = "bench")]
         DebugReq::Mic(_) => DebugAns::Mic(ferrite_core::vox::MicCapture::from_samples(&[0; 256], 32_000)),
@@ -1413,7 +1413,7 @@ fn regs(r: DebugReq) -> DebugAns {
 }
 
 /// A made-up `fsk` answer: a receive run with two frames counted, the last frame 3's bytes; a transmit run armed.
-#[cfg(feature = "bench")]
+#[cfg(feature = "bench-extra")]
 fn fsk_answer(a: ferrite_core::fskbench::Ask) -> ferrite_core::fskbench::Report {
     use ferrite_core::fskbench::{payload, Ask, Report, Stats, LEN};
     let off = Report { cfg: None, tx: None, armed: false, chip: None, stats: Stats::default() };
@@ -1499,14 +1499,17 @@ fn debug_bk_rxif_and_meter() {
         assert!(r.bottom().contains("bk hold [REG VALUE|off]"), "{bad}: {}", r.bottom());
     }
     assert!(!super::cmd::writes(b"bk hold") && super::cmd::writes(b"bk hold 73 4692"));
-    // TERM-45: `synthfsk`
-    r.cmd("synthfsk 3000 4 2400 1290 10 40 70 100");
-    assert_eq!(r.serve(4, regs), vec![DebugReq::SynthFsk(ferrite_core::synthfsk::Cfg { cal: false, ms: 3000, sub: 4, shift_hz: 2400, dev: 1290, g: [10, 40, 70, 100] })]);
-    assert!(r.raw().contains("synthfsk 4fsk: 57600 steps at 4 a symbol; gain write 4.5 us avg, 12.3 max; 2 late (worst 31 us)"), "{}", r.raw());
-    r.send(b"\r");
-    r.cmd("synthfsk cal 1800 2400 1290");
-    assert_eq!(r.serve(4, regs), vec![DebugReq::SynthFsk(ferrite_core::synthfsk::Cfg { cal: true, ms: 1800, sub: 1, shift_hz: 2400, dev: 1290, g: [0; 4] })]);
-    r.send(b"\r");
+    // TERM-45: `synthfsk` (TERM-38.1: bench-extra builds only)
+    #[cfg(feature = "bench-extra")]
+    {
+        r.cmd("synthfsk 3000 4 2400 1290 10 40 70 100");
+        assert_eq!(r.serve(4, regs), vec![DebugReq::SynthFsk(ferrite_core::synthfsk::Cfg { cal: false, ms: 3000, sub: 4, shift_hz: 2400, dev: 1290, g: [10, 40, 70, 100] })]);
+        assert!(r.raw().contains("synthfsk 4fsk: 57600 steps at 4 a symbol; gain write 4.5 us avg, 12.3 max; 2 late (worst 31 us)"), "{}", r.raw());
+        r.send(b"\r");
+        r.cmd("synthfsk cal 1800 2400 1290");
+        assert_eq!(r.serve(4, regs), vec![DebugReq::SynthFsk(ferrite_core::synthfsk::Cfg { cal: true, ms: 1800, sub: 1, shift_hz: 2400, dev: 1290, g: [0; 4] })]);
+        r.send(b"\r");
+    }
     // TERM-46: `pin`
     use ferrite_core::msg::PinMode;
     r.cmd("pin PA15 0");
@@ -1538,6 +1541,7 @@ fn debug_bk_rxif_and_meter() {
         r.cmd(bad);
         assert!(r.bottom().contains("dac HZ [LEVEL]"), "{bad}: {}", r.bottom());
     }
+    #[cfg(feature = "bench-extra")]
     for bad in ["synthfsk", "synthfsk cal 50 0 0", "synthfsk 3000 17 0 0 1 2 3 4", "synthfsk 3000 4 0 0 1 2 3 200", "synthfsk 3000 4 0 0 1 2 3"] {
         r.cmd(bad);
         assert!(r.bottom().contains("synthfsk cal MS SHIFT DEV"), "{bad}: {}", r.bottom());
@@ -1572,7 +1576,7 @@ fn debug_bk_rxaf() {
 /// TERM-43: `fsk` shows the run; `fsk rx SPEED [nocrc]` and `fsk tx SPEED N [nocrc]` start one, `fsk off` ends it; the
 /// speeds are 1200, 2400 (any plain FSK rate 300 to 9600), ffsk1800 and ffsk2400; a bad speed, count or word is
 /// refused before anything is sent; `fsk` alone only reads (TERM-25).
-#[cfg(feature = "bench")]
+#[cfg(feature = "bench-extra")]
 #[test]
 fn debug_fsk() {
     use ferrite_core::fskbench::{Ask, Cfg, Mode, Opts, Speed, BASE_FSK};
@@ -2336,6 +2340,29 @@ fn user_build_refuses_bench_commands() {
     assert!(!raw.contains("txtest suite           every transmit test"), "{raw}");
 }
 
+/// TERM-38.1: a bench build without `bench-extra` (the tx-bench image) knows the bench tests no tool calls by name
+/// and refuses each, saying where they are; nothing goes to the firmware, and its help leaves them out.
+#[cfg(all(feature = "bench", not(feature = "bench-extra")))]
+#[test]
+fn bench_build_without_extra_refuses_them() {
+    let mut r = Rig::main();
+    for c in ["fsk", "fsk rx 2400", "synthfsk cal 1000 0 0"] {
+        r.cmd(c);
+        assert!(r.bottom().contains("not in this build: a bench-extra build has it"), "{c}: {}", r.bottom());
+        assert_eq!(r.term.debug_req(), None, "{c}: nothing sent");
+        r.send(b"\r");
+    }
+    let r = Rig::new();
+    let mut help = String::new();
+    let (mut i, mut b) = (0, cmd::Line::new());
+    while cmd::list_line(&r.app, &r.store, &r.dev, &LiveAll::default(), cmd::List::Help, i, &mut b) {
+        help.push_str(&String::from_utf8_lossy(b.as_bytes()));
+        help.push('\n');
+        (i, b) = (i + 1, cmd::Line::new());
+    }
+    assert!(help.contains("txtest suite") && help.contains("crash fault") && !help.contains("fsk rx 2400") && !help.contains("synthfsk 3000"), "{help}");
+}
+
 /// TERM-38: a bench build's help lists the bench commands.
 #[cfg(feature = "bench")]
 #[test]
@@ -2875,7 +2902,9 @@ fn quick_messages_in_the_terminal() {
 
 /// TERM-12: every command's answer, byte for byte, kept in `term/golden/` (typical and refused arguments, typed
 /// and in a load), so a rework of the command parser shows any change in what a line says. `UPDATE_GOLDEN=1`
-/// writes the file again (look at the diff).
+/// writes the file again (look at the diff). The bench golden is a bench-extra build's (TERM-38.1: the simulator's
+/// bench build, which the host tests run with); a bench build without it has no golden of its own.
+#[cfg(any(not(feature = "bench"), feature = "bench-extra"))]
 #[test]
 fn command_answers_golden() {
     const LINES: &[&str] = &[

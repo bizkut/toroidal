@@ -44,8 +44,7 @@ async fn send(ty: u8, seq: u8, ans: &[u8]) {
 /// `leds`: 0 7 6 isn't Off, so the green LED flashes while frames come (DISP-30).
 pub async fn run(store: &'static Store, lcd: &mut impl Panel, seq: u8, leds: bool) -> ! {
     // Whatever Ferrite had queued is written first (the restore overwrites it anyway), so the chip is free.
-    store::wake(store);
-    // Until the Storage task is idle: from here on nothing queues another job (only the UI task does, and it
+    // Until the store writer is idle: from here on nothing queues another job (only the UI task does, and it
     // never leaves this function), so the chip borrowed below across awaits is borrowed by no one else.
     while !store.idle() {
         Timer::after_millis(10).await;

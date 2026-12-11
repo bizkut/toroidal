@@ -81,7 +81,8 @@ pub const SSTV: Range<u32> = 0x15_D000..0x21_0000;
 pub const LANGUAGES: Range<u32> = 0x21_0000..0x24_0000;
 /// The boot animation and custom screens (planned).
 pub const SCREENS: Range<u32> = 0x24_0000..0x28_0000;
-/// Fonts at the bigger sizes (planned).
+/// Fonts kept off the MCU's flash: the channel-name fonts' pixels in the first 32 KB (ferrite#463, an SPI part in
+/// every update file, `names.bin`); the rest for bigger sizes (planned).
 pub const FONTS: Range<u32> = 0x28_0000..0x2C_0000;
 /// The event log (INBOX-6): a ring of 992 records of 128 B, 31 a sector.
 pub const EVENT_LOG: Range<u32> = 0x2C_0000..0x2E_0000;

@@ -17,7 +17,7 @@ const MAGIC: u16 = 0x4153; // "SA"
 const HEAD: u32 = 8;
 /// The largest payload: the settings' length (2), the settings and the slots (586 bytes now). 1 KB of each 4 KB
 /// copy's sector, so settings can grow for a long while; the RAM it costs is the store's one save buffer (the
-/// Storage task writes straight from it). A record over 532 bytes is refused by firmware from before Oct 7, 2026,
+/// store writer writes straight from it). A record over 532 bytes is refused by firmware from before Oct 7, 2026,
 /// which then starts from defaults: a downgrade only.
 pub const MAX_PAYLOAD: usize = 1024;
 const COPIES: [u32; 2] = [SETTINGS.start, SETTINGS.start + crate::SECTOR];
@@ -89,13 +89,13 @@ pub fn latest_of<N: Nor>(f: &Flash<N>, copies: [u32; 2], max: usize) -> Result<O
 }
 
 /// Saves `payload` as the settings' newest record.
-pub async fn save<N: Nor>(f: &Flash<N>, payload: &[u8]) -> Result {
-    save_to(f, COPIES, payload).await
+pub fn save<N: Nor>(f: &Flash<N>, payload: &[u8]) -> Result {
+    save_to(f, COPIES, payload)
 }
 
 /// Saves `payload` as the newest record in `copies`: after the last one in the sector in use, or at the start of
 /// the other sector, erased first, when it doesn't fit (or the rest of the sector isn't blank).
-pub async fn save_to<N: Nor>(f: &Flash<N>, copies: [u32; 2], payload: &[u8]) -> Result {
+pub fn save_to<N: Nor>(f: &Flash<N>, copies: [u32; 2], payload: &[u8]) -> Result {
     let max = payload.len().max(MAX_PAYLOAD);
     let (a, b) = (read_copy(f, copies[0], max)?, read_copy(f, copies[1], max)?);
     // The sector in use holds the newest record (B on a tie never happens: counts only grow).
@@ -110,7 +110,7 @@ pub async fn save_to<N: Nor>(f: &Flash<N>, copies: [u32; 2], payload: &[u8]) -> 
     let at = match cur.free.filter(|_| cur.newest.is_some()) {
         Some(off) if off + need <= area(cur_base) && f.blank(cur_base + off, need)? => cur_base + off,
         _ => {
-            f.erase(other).await?;
+            f.erase(other)?;
             other
         }
     };
@@ -121,9 +121,9 @@ pub async fn save_to<N: Nor>(f: &Flash<N>, copies: [u32; 2], payload: &[u8]) -> 
     let mut crc = crate::Crc32::new();
     crc.update(&h[2..]);
     crc.update(payload);
-    f.program(at, &h).await?;
-    f.program(at + HEAD, payload).await?;
-    f.program(at + HEAD + payload.len() as u32, &crc.get().to_le_bytes()).await
+    f.program(at, &h)?;
+    f.program(at + HEAD, payload)?;
+    f.program(at + HEAD + payload.len() as u32, &crc.get().to_le_bytes())
 }
 
 /// Reads a copy's payload from the flash, in order.

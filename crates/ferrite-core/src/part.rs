@@ -1,5 +1,5 @@
 //! SPI parts (decision 335, UPD-20 – UPD-23): data the firmware keeps on the SPI flash instead of its own, installed
-//! from the `.ffw` update file with every update (the text pack, the terminal's page templates, the boot logo's part (empty: Toroidal draws no logo), predictive text's words).
+//! from the `.ffw` update file with every update (the text pack, the terminal's page templates, the boot logo's part (empty: Toroidal draws no logo), predictive text's words, the channel-name fonts).
 //!
 //! Each part starts with a 32-byte header (little-endian):
 //!
@@ -43,8 +43,11 @@ pub const TERM: Kind = Kind { magic: *b"FVTP", file: "term-vt.bin", slot: crate:
 /// Predictive text's words (decision 345): layout 3's dictionary region (64 KB at 0x0B0000).
 pub const DICT: Kind = Kind { magic: *b"FDIC", file: "words-en.bin", slot: crate::layout::DICTIONARY };
 
+/// The channel-name fonts' pixels (ferrite#463, UPD-31): the first 32 KB of layout 3's fonts region (0x280000).
+pub const NAMES: Kind = Kind { magic: *b"FNMF", file: "names.bin", slot: crate::layout::FONTS.start..crate::layout::FONTS.start + 0x8000 };
+
 /// Every kind, in the order [`mount`]'s bits and the `.ffw`'s parts list them.
-pub const KINDS: [Kind; 4] = [TEXT, LOGO, TERM, DICT];
+pub const KINDS: [Kind; 5] = [TEXT, LOGO, TERM, DICT, NAMES];
 
 /// A part's header for `body`, as the packer writes it (`build`: the firmware's build ID, at most 16 bytes).
 pub fn header(kind: &Kind, build: &str, body: &[u8]) -> [u8; HEADER] {

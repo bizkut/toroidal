@@ -235,7 +235,7 @@ pub mod msg {
     /// Only from
     pub const CLOCK: u8 = 0x63;
     /// The SI4732's SSB patch into a radio already on Ferrite (HF-18, LINK-8, LINK-73; [`super::ssb`]): Console takes
-    /// it from the owner's stock .BTF and sends it in records; only the Storage task writes it, to its own region.
+    /// it from the owner's stock .BTF and sends it in records; only the store writer writes it, to its own region.
     pub const SSB_WRITE: u8 = 0x64;
 }
 

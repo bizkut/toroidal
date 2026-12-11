@@ -50,6 +50,8 @@ pub struct Aprs {
     pub radar: u8,
 }
 
+crate::screens::shared::mix_fields!(Aprs { cur, station, call, radar });
+
 /// APRS-3.1, APRS-59.9: a callsign as 16 bits for a screen to know its station by (never 0).
 pub(crate) fn call_key(c: &[u8]) -> u16 {
     let h = c.iter().fold(0x811C_9DC5u32, |h, &x| (h ^ x as u32).wrapping_mul(0x0100_0193));
@@ -310,6 +312,8 @@ pub struct Sent {
     pub cur: Cursor,
 }
 
+crate::screens::shared::mix_fields!(Sent { cur });
+
 /// APRS-53: a Sent row's text: the age ("4 min ago"), who repeated it ("by VE3RSB-1, VE3OTW-10", or "not heard
 /// back"), and whether anyone did. The screen and the readback both say it this way.
 pub(crate) fn sent_row(e: &SentBeacon) -> (Buf<16>, Buf<32>, bool) {
@@ -387,6 +391,8 @@ pub struct Traffic {
     /// APRS-59.9: Traffic's count of records added when the selection was last placed (None: not yet).
     pub at: Option<u16>,
 }
+
+crate::screens::shared::mix_fields!(Traffic { cur, at });
 
 impl Traffic {
     /// APRS-59.9: the selection stays on its packet as new ones come in above it (and the page with it), so the
@@ -739,7 +745,7 @@ fn station(app: &mut App, lcd: &mut impl Panel, s: &Station, data: &dyn Data, li
         _ => None,
     };
     let moving = s.course.is_some_and(|c| c.1 > 0);
-    if app.dirty(R_TOP, Mix::new().h(&s.call).any(&s.sym).h(&moving).h(&where_).get()) {
+    if app.dirty(R_TOP, Mix::new().h(&s.call).h(&s.sym).h(&moving).h(&where_).get()) {
         ferrite_ui::canvas::banded(lcd, 0, 20, 156, 102, BG, |lcd| {
             lcd.text4(8, 42, s.call.as_bytes(), &UI_15B, TEXT, BG);
             let mut t = Buf::<24>::new();

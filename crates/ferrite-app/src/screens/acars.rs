@@ -41,6 +41,8 @@ pub struct Acars {
     pub air: u16,
 }
 
+crate::screens::shared::mix_fields!(Acars { cur, detail, strip, line, air });
+
 /// ACARS-1: the list, on the newest message.
 pub fn open(_app: &mut App) -> Screen {
     Screen::Acars(Acars { cur: Cursor::default(), detail: false, strip: false, line: 0, air: UNCHECKED })
@@ -251,7 +253,7 @@ impl Acars {
                 compact: true,
                 ..Row2::default()
             };
-            if app.dirty(R_ROW + row, hash(&r) ^ top as u32) {
+            if app.dirty(R_ROW + row, Mix::new().h(&r).get() ^ top as u32) {
                 row2(lcd, top + row as i32 * ROW2C_H, &r, app.cue());
             }
         });

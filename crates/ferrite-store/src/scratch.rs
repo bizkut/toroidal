@@ -22,10 +22,10 @@ pub const FOOTER_AT: u32 = SECTOR - 32;
 const MAGIC: u32 = 0x5243_5346; // "FSCR"
 
 /// Rewrites `target`'s sector: `edit(offset, bytes)` changes each piece of its current content.
-pub async fn rewrite<N: Nor>(f: &Flash<N>, target: u32, edit: &dyn Fn(u32, &mut [u8])) -> Result {
+pub fn rewrite<N: Nor>(f: &Flash<N>, target: u32, edit: &dyn Fn(u32, &mut [u8])) -> Result {
     let s = f.scratch_next();
     if !f.blank(s, SECTOR)? {
-        f.erase(s).await?;
+        f.erase(s)?;
     }
     let mut crc = Crc32::new();
     {
@@ -37,7 +37,7 @@ pub async fn rewrite<N: Nor>(f: &Flash<N>, target: u32, edit: &dyn Fn(u32, &mut 
             f.raw_read(target + off, &mut buf[..n])?;
             edit(off, &mut buf[..n]);
             crc.update(&buf[..n]);
-            f.program(s + off, &buf[..n]).await?;
+            f.program(s + off, &buf[..n])?;
             off += n as u32;
         }
     }
@@ -47,18 +47,18 @@ pub async fn rewrite<N: Nor>(f: &Flash<N>, target: u32, edit: &dyn Fn(u32, &mut 
     foot[8..12].copy_from_slice(&crc.get().to_le_bytes());
     let c = crc16(&foot[..12]);
     foot[12..14].copy_from_slice(&c.to_le_bytes());
-    f.program(s + FOOTER_AT, &foot).await?;
+    f.program(s + FOOTER_AT, &foot)?;
     // From here the scratch copy is the sector: readers see it while the target is erased and refilled.
     f.redirect(target, s);
-    let r = copy_back(f, s, target).await;
+    let r = copy_back(f, s, target);
     f.end_redirect();
     r?;
-    f.erase(s).await
+    f.erase(s)
 }
 
-async fn copy_back<N: Nor>(f: &Flash<N>, from: u32, target: u32) -> Result {
-    f.erase(target).await?;
-    f.copy(from, target, FOOTER_AT).await
+fn copy_back<N: Nor>(f: &Flash<N>, from: u32, target: u32) -> Result {
+    f.erase(target)?;
+    f.copy(from, target, FOOTER_AT)
 }
 
 /// A sector the scratch copy may go to.
@@ -68,7 +68,7 @@ fn data_sector(t: u32) -> bool {
 
 /// Finishes a rewrite a power cut stopped (before anything else is read): any scratch sector with a valid footer
 /// is copied to its target if they differ, then erased.
-pub async fn recover<N: Nor>(f: &Flash<N>) -> Result {
+pub fn recover<N: Nor>(f: &Flash<N>) -> Result {
     for s in SCRATCH_RING.step_by(SECTOR as usize) {
         let mut foot = [0u8; 14];
         f.raw_read(s + FOOTER_AT, &mut foot)?;
@@ -78,10 +78,10 @@ pub async fn recover<N: Nor>(f: &Flash<N>) -> Result {
             && data_sector(target)
             && f.crc(s, FOOTER_AT)? == u32_at(&foot, 8);
         if valid && !f.same(s, target, FOOTER_AT)? {
-            copy_back(f, s, target).await?;
+            copy_back(f, s, target)?;
         }
         if valid && !f.blank(s, SECTOR)? {
-            f.erase(s).await?;
+            f.erase(s)?;
         }
     }
     Ok(())
